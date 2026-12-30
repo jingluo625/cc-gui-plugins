@@ -1,24 +1,26 @@
 /**
- * Token 用量底栏 · CC GUI Tier-1 插件（单文件 ESM，无 import / JSX）
+ * Token 用量底栏 · CC GUI Tier-1 插件（单文件 ESM，无 import / JSX，macOS / Windows 通用）
  *
- * 底栏（zone: "start"）常驻芯片：
- *   今日 tokens · 本周 tokens · 5h 限额 % · 周限额 % · 月限额 %
- * 点击弹出详情：今日拆分、限额进度与重置时间、近 7 天逐日用量。
+ * 底栏（zone: "start"）常驻芯片：5h 余 N% · 本周 余 N% · 本月 余 N%（剩余额度）。
+ * 点击弹出详情：今日 / 本周 token 用量、近 7 天逐日用量、全部限额卡片与重置时间。
  *
  * 数据来源：
  *   - ctx.usage  ：宿主从本机各 CLI 会话日志算出的 token 统计（usage.read）
  *   - ctx.limits ：Claude / Codex 官方订阅限额（limits.read）
  *   - CC Switch ：当 Claude Code 经 CC Switch 代理走 OpenCode Go 时，读 CC Switch 的
- *                  当前路由与提供方凭据（只读 sqlite3），调用 OpenCode Go 官方用量接口
- *                  取 5 小时（rolling）/ 每周（weekly）/ 每月（monthly）三个额度窗口
- *                  （exec:sqlite3、exec:printenv、network:opencode.ai）。
+ *                  当前路由与提供方凭据，调用 OpenCode Go 官方用量接口取
+ *                  5 小时（rolling）/ 每周（weekly）/ 每月（monthly）三个额度窗口。
+ *                  读库双后端：macOS / Linux 首选 sqlite3 + printenv（exec:sqlite3、exec:printenv），
+ *                  Windows 首选 node -e + node:sqlite（exec:node，需要 Node ≥ 22.5），另一后端作回退。
+ *                  出网仅 network:opencode.ai。
  *                  凭据只用于该请求的 Authorization 头，不落盘、不展示、不写日志。
  *   - ctx.events ：usage://updated / usage://done，轮次结束或用量变化时尽快刷新（events）
  *
  * 口径：
  *   - 总 tokens = input + output + cacheRead + cacheWrite（reasoning 已含在 output 内）
  *   - 今日 = 本地自然日；本周 = 本周一至今（本地时区）
- *   - 限额百分比：宿主 usedPercent / OpenCode Go 端点 percent；进度条细刻度是窗口已流逝时间占比
+ *   - 限额百分比：剩余 = 100 − 已用（宿主 usedPercent / OpenCode Go 端点 percent）；
+ *     进度条细刻度是窗口已流逝时间占比
  */
 
 const POLL_USAGE_MS = 60_000;
@@ -31,6 +33,54 @@ const LIMITS_FRESH_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const CONSENT_PREFIX = "CredentialConsentRequired";
 const OPENCODE_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
+
+/**
+ * 跨平台读取 CC Switch 当前 Claude 提供方（Windows 没有 printenv / sqlite3 时走这里）：
+ * 用 Node.js 内置 node:sqlite（Node ≥ 22.5）只读打开 ~/.cc-switch/cc-switch.db，并读
+ * live-state.json 的 proxy_route。stdout 只输出一个 JSON；stderr 的实验特性告警忽略。
+ */
+const NODE_CCSWITCH_READER = `
+(function () {
+  function out(obj) { try { process.stdout.write(JSON.stringify(obj)); } catch (_) {} }
+  try {
+    var fs = require('fs');
+    var path = require('path');
+    var os = require('os');
+    var sqlite;
+    try {
+      sqlite = require('node:sqlite');
+    } catch (e) {
+      out({ ok: false, kind: 'no-node-sqlite', node: process.version, error: String((e && e.message) || e) });
+      return;
+    }
+    var dir = path.join(os.homedir(), '.cc-switch');
+    var dbPath = path.join(dir, 'cc-switch.db');
+    if (!fs.existsSync(dbPath)) {
+      out({ ok: false, kind: 'no-db', error: dbPath });
+      return;
+    }
+    var route = null;
+    try {
+      var live = JSON.parse(fs.readFileSync(path.join(dir, 'live-state.json'), 'utf8'));
+      var c = live && live.apps && live.apps.claude;
+      if (c && c.mode === 'proxy' && typeof c.proxy_route === 'string' && c.proxy_route) route = c.proxy_route;
+    } catch (_) {}
+    var cols = 'id, app_type, name, settings_config, meta, is_current';
+    var db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    var row = null;
+    try {
+      db.exec('PRAGMA busy_timeout = 3000;');
+      if (route) row = db.prepare('SELECT ' + cols + " FROM providers WHERE app_type = 'claude' AND id = ? LIMIT 1").get(route) || null;
+      if (!row) row = db.prepare('SELECT ' + cols + " FROM providers WHERE app_type = 'claude' AND is_current = 1 LIMIT 1").get() || null;
+    } finally {
+      try { db.close(); } catch (_) {}
+    }
+    out({ ok: true, route: route, row: row, node: process.version });
+  } catch (e) {
+    out({ ok: false, kind: 'error', error: String((e && e.message) || e) });
+  }
+})();
+`;
 const PROVIDERS = ["claude", "codex"];
 const PROVIDER_LABEL = { claude: "Claude", codex: "Codex" };
 const STATUS_TEXT = {
@@ -315,6 +365,16 @@ function parseJsonObject(text) {
 
 function sqlString(value) {
   return String(value).replace(/'/g, "''");
+}
+
+/** Windows（WebView2 的 UA 含 Windows NT / platform 为 Win32）优先走 Node 内置 sqlite。 */
+function isWindowsPlatform() {
+  try {
+    if (typeof navigator === "undefined" || !navigator) return false;
+    return /win/i.test(`${String(navigator.platform || "")} ${String(navigator.userAgent || "")}`);
+  } catch {
+    return false;
+  }
 }
 
 function parseIsoMs(value) {
@@ -761,6 +821,57 @@ function createMonitor(ctx) {
     return Array.isArray(rows) && rows.length ? rows[0] : null;
   }
 
+  /** Node 后端（跨平台，Windows 首选）：node -e 读 CC Switch，stdout 是单个 JSON。 */
+  async function readCcSwitchViaNode() {
+    const res = await runExec("node", ["-e", NODE_CCSWITCH_READER], 10_000);
+    const text = String(res.stdout || "").trim();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+    if (!data) {
+      const lines = String(res.stderr || "").trim().split(/\r?\n/).filter(Boolean);
+      const detail = lines.length ? lines[lines.length - 1] : "";
+      throw new Error(`无法运行 Node 读取 CC Switch${detail ? `：${detail}` : ""}`);
+    }
+    if (!data.ok) {
+      if (data.kind === "no-node-sqlite") {
+        throw new Error(`当前 Node.js ${data.node || ""} 不支持 node:sqlite（需要 Node ≥ 22.5）`);
+      }
+      if (data.kind === "no-db") throw new Error("未找到 CC Switch 数据库（~/.cc-switch/cc-switch.db）");
+      throw new Error(`Node 读取 CC Switch 失败：${data.error || "未知错误"}`);
+    }
+    return data.row || null;
+  }
+
+  /** sqlite3 CLI 后端（macOS / Linux 首选）：printenv HOME + sqlite3 readfile/只读查询。 */
+  async function readCcSwitchViaSqlite() {
+    const home = await getHomeDir();
+    const route = await readLiveRoute(home);
+    let row = await readActiveClaudeProvider(home, route);
+    if (!row && route) row = await readActiveClaudeProvider(home, null);
+    return row;
+  }
+
+  /** 按平台选首选后端，失败时尝试另一个；都失败时抛出首选后端的错误（更有指导性）。 */
+  async function readActiveCcSwitchProvider() {
+    const order = isWindowsPlatform() ? ["node", "sqlite"] : ["sqlite", "node"];
+    const errors = [];
+    for (const backend of order) {
+      try {
+        const row = backend === "node" ? await readCcSwitchViaNode() : await readCcSwitchViaSqlite();
+        return row;
+      } catch (error) {
+        errors.push(errorMessage(error));
+      }
+    }
+    throw new Error(errors[0] || "无法读取 CC Switch 配置");
+  }
+
   async function fetchOpenCodeQuota(key) {
     let res;
     try {
@@ -803,10 +914,7 @@ function createMonitor(ctx) {
     });
     const pending = (async () => {
       try {
-        const home = await getHomeDir();
-        const route = await readLiveRoute(home);
-        let row = await readActiveClaudeProvider(home, route);
-        if (!row && route) row = await readActiveClaudeProvider(home, null);
+        const row = await readActiveCcSwitchProvider();
         if (disposed || seq !== ccswitchSeq) return;
         if (!row) {
           setState({

@@ -6,7 +6,7 @@
 
 | 插件 | 版本 | 说明 |
 |---|---|---|
-| [token-usage-bar](./token-usage-bar/) | 1.3.0 | 底栏显示 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细和全部限额卡片。 |
+| [token-usage-bar](./token-usage-bar/) | 1.4.0 | **macOS / Windows 通用**。底栏显示 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细和全部限额卡片。 |
 
 ## 安装
 
@@ -34,3 +34,4 @@ git clone https://github.com/jingluo625/cc-gui-plugins.git
 
 - 插件只通过 CC GUI 插件 SDK 声明的权限工作，每个插件 README 的「权限」一节列出了用途。
 - 各插件的第三方访问（如 `token-usage-bar` 读取 CC Switch 配置并请求 OpenCode Go 用量接口）都在对应 README 中说明；不会把凭据写入插件目录或上传到其它主机。
+- `token-usage-bar` 在 Windows 上读取 CC Switch 需要 Node.js ≥ 22.5（内置 `node:sqlite`）；没有满足版本的 Node 时会自动回退到宿主官方限额，详见插件 README 的「平台兼容」。

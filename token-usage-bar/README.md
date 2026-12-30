@@ -1,6 +1,6 @@
 # Token 用量底栏（token-usage-bar）
 
-CC GUI 底栏插件：底栏只显示 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与所有提供方的限额。
+CC GUI 底栏插件（**macOS / Windows 通用**）：底栏只显示 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与所有提供方的限额。
 
 ## 安装
 
@@ -27,12 +27,14 @@ CC GUI 底栏插件：底栏只显示 **5h**、**本周**、**本月** 三段**�
 
 ### CC Switch / OpenCode Go 配额怎么取
 
-Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Codex 官方登录，拿不到第三方套餐的额度；插件改为从 CC Switch 取：
+Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Codex 官方登录，拿不到第三方套餐的额度；插件改为从 CC Switch 取。读库有两个后端，返回同样的数据：
 
-1. `printenv HOME` 得到主目录；用 `sqlite3` 的 `readfile()` 读 `~/.cc-switch/live-state.json`，得到 Claude 当前代理路由 `apps.claude.proxy_route`（不是 `providers.is_current`，代理接管时两者可能不同）。
-2. 用只读 `sqlite3 -readonly -json ~/.cc-switch/cc-switch.db` 只查该路由对应的一行 Claude 提供方；若它不是 OpenCode Go（看 `meta.usage_script.codingPlanProvider` 或 `ANTHROPIC_BASE_URL`），就回退到宿主官方限额。
-3. 从该行取推理 Key，请求 `GET https://opencode.ai/inference/go/v1/usage`（`Authorization: Bearer …`），解析 `rolling` / `weekly` / `monthly` 三个窗口的 `percent` 和 `resetsAt`。`percent` 为 0 时上游 `resetsAt` 是占位值，按 CC Switch 同款逻辑丢弃。
-4. Key 只在内存里用于这一个请求的请求头，不落盘、不渲染、不写日志；`network:opencode.ai` 授权保证它只会发往 opencode.ai。
+- **macOS / Linux（首选）**：`printenv HOME` 得到主目录；用 `sqlite3` 的 `readfile()` 读 `~/.cc-switch/live-state.json`，得到 Claude 当前代理路由 `apps.claude.proxy_route`（代理接管时 `providers.is_current` 可能不是实际路由）；再用只读 `sqlite3 -readonly -json ~/.cc-switch/cc-switch.db` 只查该路由对应的一行 Claude 提供方。
+- **Windows（首选）/ 其他平台回退**：`node -e` 运行内置脚本（需要 Node.js ≥ 22.5 的 `node:sqlite`），用 `os.homedir()` 定位 `~/.cc-switch`，用 `DatabaseSync(..., { readOnly: true })` 只读查询同一路由的提供方行；不需要 `sqlite3.exe` 或 `printenv`，Windows 原生可用。
+
+首选后端失败时自动尝试另一个。若取到的当前提供方不是 OpenCode Go（看 `meta.usage_script.codingPlanProvider` 或 `ANTHROPIC_BASE_URL`），就回退到宿主官方限额。
+
+然后从该行取推理 Key，请求 `GET https://opencode.ai/inference/go/v1/usage`（`Authorization: Bearer …`），解析 `rolling` / `weekly` / `monthly` 三个窗口的 `percent` 和 `resetsAt`。`percent` 为 0 时上游 `resetsAt` 是占位值，按 CC Switch 同款逻辑丢弃。Key 只在内存里用于这一个请求的请求头，不落盘、不渲染、不写日志；`network:opencode.ai` 授权保证它只会发往 opencode.ai。
 
 为什么限额可能是 `—`：
 
@@ -52,6 +54,13 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 - 限额（官方 + CC Switch）：每 5 分钟刷新一次（仅窗口可见时）；有轮次进展时至少间隔 1 分钟补刷；打开弹层时若超过 1 分钟未刷新也会补刷。
 - 窗口隐藏期间暂停轮询，回到前台时立即恢复并补一次刷新。
 
+## 平台兼容
+
+- 底栏、悬停提示、点击详情、token 用量统计（`ctx.usage`）与官方限额（`ctx.limits`）都是纯 JS + 宿主 API，macOS 与 Windows 行为一致。
+- CC Switch 的 OpenCode Go 配额读取：macOS / Linux 走 `sqlite3` + `printenv`；Windows 走 `node -e`（Node.js ≥ 22.5 自带 `node:sqlite`），不依赖 `sqlite3.exe`。
+- Windows 上若 Node.js < 22.5 或没装 Node，会自动回退到宿主官方限额（Claude / Codex），详情里提示「当前 Node.js … 不支持 node:sqlite（需要 Node ≥ 22.5）」；底栏仍正常工作，不会报错崩溃。
+- `~/.cc-switch` 由 `os.homedir()` / `printenv HOME` 动态取得，没有写死平台路径；样式只用标准 CSS（`color-mix` 需较新的 WebView2）。
+
 ## 权限
 
 | 权限 | 用途 |
@@ -60,8 +69,9 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 | `usage.read` | 读取宿主从本机 CLI 日志算出的 token 统计 |
 | `limits.read` | 读取 Claude / Codex 官方订阅限额（宿主向官方接口查询；插件拿不到凭据） |
 | `events` | 订阅 `usage://updated` / `usage://done`，轮次结束尽快更新 |
-| `exec:sqlite3` | 只读查询 `~/.cc-switch/cc-switch.db`，并用 `readfile()` 读 `~/.cc-switch/live-state.json` 以确定当前路由 |
-| `exec:printenv` | 读取 `HOME` 以定位 `~/.cc-switch` |
+| `exec:sqlite3` | macOS / Linux：只读查询 `~/.cc-switch/cc-switch.db`，并用 `readfile()` 读 `~/.cc-switch/live-state.json` 以确定当前路由 |
+| `exec:printenv` | macOS / Linux：读取 `HOME` 以定位 `~/.cc-switch` |
+| `exec:node` | Windows：用 `node -e` + 内置 `node:sqlite`（Node.js ≥ 22.5）只读 CC Switch 数据库；macOS / Linux 仅在 sqlite3 路径失败时回退 |
 | `network:opencode.ai` | 用当前提供方 Key 请求 OpenCode Go 用量接口（仅此主机） |
 
 未授权读取本机 CLI 登录信息时，用量与 CC Switch 配额仍会显示，官方限额部分给出授权说明与重试按钮；不会反复弹授权框。若 CC Switch 未安装或当前提供方不是 OpenCode Go，会在详情里说明并回退到官方限额。
