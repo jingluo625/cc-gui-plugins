@@ -1,7 +1,7 @@
 {
   "id": "token-usage-bar",
   "name": "Token 用量底栏",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "tier": "js",
   "description": "底栏只显示 5h / 本周 / 本月剩余限额（优先 CC Switch 的 OpenCode Go 配额，其次 Claude / Codex 官方限额）；点击查看今日、近 7 天 token 用量与明细。支持 macOS 与 Windows。",
   "sdkVersion": ">=0.3.25",
@@ -14,6 +14,7 @@
     "exec:sqlite3",
     "exec:printenv",
     "network:opencode.ai",
-    "exec:node"
+    "exec:node",
+    "storage"
   ]
 }
