@@ -6,7 +6,7 @@
 
 | 插件 | 版本 | 说明 |
 |---|---|---|
-| [token-usage-bar](./token-usage-bar/) | 1.5.0 | **macOS / Windows 通用**。底栏显示 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细和限额卡片（供应商可在详情里勾选显示，选择会记住）。 |
+| [token-usage-bar](./token-usage-bar/) | 1.6.4 | **macOS / Windows 通用**。底栏显示**今日消耗 token** 与 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细和限额卡片（供应商可在详情里勾选显示，选择会记住）；液态玻璃主题，程度可选清透 / 标准。 |
 | [zhihu-moyu](./zhihu-moyu/) | 1.0.8 | 右下角可拖动的「工作笔记」悬浮球，一键刷知乎推荐：全文阅读、评论 / 回复、表情与图片预览；登录后为账号推荐，Cookie 仅保存在内存。（非官方插件） |
 | [jiucai-hezi](./jiucai-hezi/) | 0.2.0 | 状态栏实时大盘 + 自选弹窗：A 股 / 港股 / 美股 / 场内基金 / 场外基金 / 外盘，分时与 K 线、持仓盈亏与基金估值。（非官方，数据仅供参考） |
 
