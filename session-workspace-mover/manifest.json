@@ -1,0 +1,16 @@
+{
+  "id": "session-workspace-mover",
+  "name": "对话移动工作区",
+  "version": "0.1.1",
+  "tier": "js",
+  "description": "在侧栏对话右键菜单把对话移到其他工作区：同步迁移 Claude Code / DeepSeek Harness 原生会话文件与宿主索引，移动后可继续对话。",
+  "sdkVersion": ">=0.3.16",
+  "minAppVersion": "1.1.0",
+  "permissions": [
+    "ui:session-menu",
+    "ui:overlay",
+    "host:session",
+    "host:workspace",
+    "exec:node"
+  ]
+}
