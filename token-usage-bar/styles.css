@@ -69,6 +69,7 @@
 
 .tub-root .tub-chip {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -710,6 +711,8 @@
  * =========================================================================== */
 
 .tub-root.tub-glass {
+  --tub-tint-a: #6cb8ff;
+  --tub-tint-b: #ff86d9;
   --tub-glass-blur-chip: 22px;
   --tub-glass-blur-pop: 32px;
   --tub-glass-sat: 185%;
@@ -731,14 +734,14 @@
   --tub-glass-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
     inset 0 -1px 0 rgba(0, 0, 0, 0.08),
-    0 8px 22px -10px rgba(40, 110, 220, 0.32),
+    0 8px 22px -10px color-mix(in srgb, var(--tub-tint-a) 60%, transparent),
     0 2px 8px -2px rgba(0, 0, 0, 0.18);
   --tub-glass-pop-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
     inset 0 0 0 1px rgba(255, 255, 255, 0.14),
     inset 0 -1px 0 rgba(0, 0, 0, 0.08),
-    0 30px 80px -24px rgba(20, 60, 140, 0.45),
-    0 14px 34px -14px rgba(0, 0, 0, 0.3);
+    0 30px 80px -24px color-mix(in srgb, var(--tub-tint-a) 55%, transparent),
+    0 16px 40px -16px color-mix(in srgb, var(--tub-tint-b) 28%, transparent);
 }
 
 /* 清透：更低的底色不透明度、更强的模糊/饱和/光斑与虹彩高光 */
@@ -764,14 +767,14 @@
   --tub-glass-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
     inset 0 -1px 0 rgba(0, 0, 0, 0.06),
-    0 10px 28px -10px rgba(60, 170, 255, 0.5),
-    0 4px 14px -6px rgba(255, 110, 210, 0.32);
+    0 10px 28px -10px color-mix(in srgb, var(--tub-tint-a) 72%, transparent),
+    0 4px 14px -6px color-mix(in srgb, var(--tub-tint-b) 48%, transparent);
   --tub-glass-pop-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
     inset 0 0 0 1px rgba(255, 255, 255, 0.2),
     inset 0 -1px 0 rgba(0, 0, 0, 0.06),
-    0 34px 90px -26px rgba(30, 90, 200, 0.5),
-    0 16px 40px -16px rgba(255, 90, 200, 0.22);
+    0 34px 90px -26px color-mix(in srgb, var(--tub-tint-a) 65%, transparent),
+    0 16px 40px -16px color-mix(in srgb, var(--tub-tint-b) 36%, transparent);
 }
 
 /* 不支持 backdrop-filter 时降级：底色更实、光斑收敛 */
@@ -796,10 +799,10 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(36% 42% at 18% 32%, rgba(96, 186, 255, 0.95), transparent 70%),
-    radial-gradient(32% 40% at 82% 28%, rgba(255, 128, 214, 0.8), transparent 70%),
-    radial-gradient(42% 46% at 62% 86%, rgba(255, 214, 122, 0.78), transparent 72%),
-    radial-gradient(34% 40% at 28% 82%, rgba(126, 255, 214, 0.72), transparent 70%);
+    radial-gradient(36% 42% at 18% 32%, color-mix(in srgb, var(--tub-tint-a) 95%, transparent), transparent 70%),
+    radial-gradient(32% 40% at 82% 28%, color-mix(in srgb, var(--tub-tint-b) 86%, transparent), transparent 70%),
+    radial-gradient(42% 46% at 62% 86%, color-mix(in srgb, var(--tub-tint-b) 66%, transparent), transparent 72%),
+    radial-gradient(34% 40% at 28% 82%, color-mix(in srgb, var(--tub-tint-a) 70%, transparent), transparent 70%);
   filter: blur(var(--tub-aura-blur, 9px)) saturate(140%);
   opacity: var(--tub-aura-opacity, 0.34);
   animation: tub-liquid-drift var(--tub-aura-anim, 11s) ease-in-out infinite alternate;
@@ -831,11 +834,10 @@
   background: linear-gradient(
     125deg,
     rgba(255, 255, 255, 0.95) 0%,
-    rgba(120, 205, 255, 0.72) 22%,
-    rgba(255, 150, 225, 0.58) 46%,
-    rgba(255, 225, 150, 0.62) 64%,
-    rgba(255, 255, 255, 0.92) 82%,
-    rgba(125, 195, 255, 0.68) 100%
+    color-mix(in srgb, var(--tub-tint-a) 78%, #ffffff) 24%,
+    color-mix(in srgb, var(--tub-tint-b) 76%, #ffffff) 50%,
+    rgba(255, 255, 255, 0.9) 82%,
+    color-mix(in srgb, var(--tub-tint-a) 72%, #ffffff) 100%
   );
   background-size: 220% 220%;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -874,13 +876,19 @@
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
   background-color: var(--tub-glass-chip-bg);
-  background-image: linear-gradient(
-    180deg,
-    var(--tub-glass-sheen) 0%,
-    rgba(255, 255, 255, 0.1) 38%,
-    rgba(255, 255, 255, 0) 54%,
-    rgba(255, 255, 255, 0.12) 100%
-  );
+  background-image:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--tub-tint-a) 30%, transparent) 0%,
+      color-mix(in srgb, var(--tub-tint-b) 26%, transparent) 100%
+    ),
+    linear-gradient(
+      180deg,
+      var(--tub-glass-sheen) 0%,
+      rgba(255, 255, 255, 0.1) 38%,
+      rgba(255, 255, 255, 0) 54%,
+      rgba(255, 255, 255, 0.12) 100%
+    );
   -webkit-backdrop-filter: blur(var(--tub-glass-blur-chip)) saturate(var(--tub-glass-sat));
   backdrop-filter: blur(var(--tub-glass-blur-chip)) saturate(var(--tub-glass-sat));
   box-shadow: var(--tub-glass-shadow);
@@ -935,6 +943,11 @@
   border-radius: 20px;
   background-color: var(--tub-glass-pop-bg);
   background-image:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--tub-tint-a) 22%, transparent) 0%,
+      color-mix(in srgb, var(--tub-tint-b) 18%, transparent) 100%
+    ),
     radial-gradient(120% 70% at 8% -12%, var(--tub-glass-sheen) 0%, transparent 56%),
     radial-gradient(90% 55% at 102% -4%, rgba(255, 255, 255, 0.3) 0%, transparent 60%),
     linear-gradient(160deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.03) 38%, rgba(255, 255, 255, 0.1) 100%);
@@ -1064,21 +1077,7 @@
   backdrop-filter: blur(6px);
 }
 
-/* ---- 液态玻璃程度切换（清透 / 标准） ---- */
-
-.tub-theme-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 1px 2px 0;
-}
-
-.tub-theme-lbl {
-  color: var(--tub-fg-2);
-  font-size: 12px;
-  font-weight: 500;
-}
+/* ---- 分段按钮（设置页程度选择 / 详情近 7 天排序） ---- */
 
 .tub-segment {
   display: inline-flex;
@@ -1145,4 +1144,204 @@
   .tub-root.tub-glass .tub-chip .tub-sep {
     margin: 0;
   }
+}
+
+/* ---- 近 7 天排序切换（正序 / 逆序） ---- */
+
+.tub-days-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.tub-days-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tub-order-seg {
+  padding: 1px;
+}
+
+.tub-root .tub-order-seg .tub-seg-btn {
+  height: 19px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+
+/* 关闭液态玻璃时（根节点没有 tub-glass）：隐藏装饰层，只走基础样式 */
+.tub-root:not(.tub-glass) .tub-glass-aura,
+.tub-root:not(.tub-glass) .tub-glass-rim {
+  display: none;
+}
+
+/* ---- 设置页（主题 / 液态玻璃） ---- */
+
+.tub-root.tub-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+}
+
+.tub-set-card {
+  overflow: hidden;
+  border: 1px solid var(--tub-line);
+  border-radius: 12px;
+  background: var(--tub-bg);
+}
+
+.tub-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+.tub-set-row + .tub-set-row {
+  border-top: 1px solid var(--tub-line);
+}
+
+.tub-set-row.is-disabled {
+  opacity: 0.55;
+}
+
+.tub-set-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tub-set-title {
+  color: var(--tub-fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tub-set-title-sm {
+  color: var(--tub-fg-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.tub-set-desc {
+  color: var(--tub-fg-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tub-root .tub-switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--tub-line-strong);
+  border-radius: 999px;
+  background: var(--tub-bg-2);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.tub-root .tub-switch.is-on {
+  border-color: var(--tub-accent);
+  background: var(--tub-accent);
+}
+
+.tub-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 160ms cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+.tub-root .tub-switch.is-on .tub-switch-thumb {
+  transform: translateX(18px);
+}
+
+.tub-root .tub-switch:disabled {
+  opacity: 0.55;
+}
+
+.tub-root .tub-seg-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* ---- 设置页：颜色类型与色块选择 ---- */
+
+.tub-level-seg,
+.tub-color-mode {
+  flex: none;
+}
+
+.tub-color-fields {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.tub-color-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tub-color-lbl {
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tub-color-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tub-root .tub-color-input {
+  width: 30px;
+  height: 24px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--tub-line-strong);
+  border-radius: 7px;
+  background: var(--tub-bg-2);
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.tub-root .tub-color-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.tub-root .tub-color-input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 6px;
+}
+
+.tub-root .tub-color-input::-moz-color-swatch {
+  border: 0;
+  border-radius: 6px;
+}
+
+.tub-root .tub-color-input:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tub-color-hex {
+  color: var(--tub-fg-3);
+  font-family: var(--tub-mono, ui-monospace, monospace);
+  font-size: 11px;
 }

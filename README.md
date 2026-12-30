@@ -6,7 +6,7 @@
 
 | 插件 | 版本 | 说明 |
 |---|---|---|
-| [token-usage-bar](./token-usage-bar/) | 1.6.4 | **macOS / Windows 通用**。底栏显示**今日消耗 token** 与 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细和限额卡片（供应商可在详情里勾选显示，选择会记住）；液态玻璃主题，程度可选清透 / 标准。 |
+| [token-usage-bar](./token-usage-bar/) | 1.9.0 | **macOS / Windows 通用**。底栏显示**今日消耗 token** 与 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细（可切换正序 / 逆序）和限额卡片（供应商可在详情里勾选显示，选择会记住）；液态玻璃主题可在设置页开关、选择清透 / 标准，并自定义纯色或渐变颜色。 |
 
 ## 安装
 
