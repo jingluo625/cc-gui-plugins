@@ -1,9 +1,9 @@
 {
   "id": "token-usage-bar",
   "name": "Token 用量底栏",
-  "version": "1.5.0",
+  "version": "1.6.4",
   "tier": "js",
-  "description": "底栏只显示 5h / 本周 / 本月剩余限额（优先 CC Switch 的 OpenCode Go 配额，其次 Claude / Codex 官方限额）；点击查看今日、近 7 天 token 用量与明细。支持 macOS 与 Windows。",
+  "description": "底栏显示今日消耗 token 与 5h / 本周 / 本月剩余限额（优先 CC Switch 的 OpenCode Go 配额，其次 Claude / Codex 官方限额）；液态玻璃主题可选清透 / 标准；点击查看今日、近 7 天 token 用量与明细。支持 macOS 与 Windows。",
   "sdkVersion": ">=0.3.25",
   "minAppVersion": "1.1.9",
   "permissions": [

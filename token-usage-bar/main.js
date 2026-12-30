@@ -35,6 +35,12 @@ const CONSENT_PREFIX = "CredentialConsentRequired";
 const OPENCODE_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
 /** 详情里隐藏的供应商 key 列表（ctx.storage 持久化；空数组 = 全部显示）。 */
 const HIDDEN_PROVIDERS_KEY = "hiddenProviders:v1";
+/** 液态玻璃程度：standard（标准）| clear（清透）；ctx.storage 持久化。 */
+const GLASS_LEVEL_KEY = "glassLevel:v1";
+
+function normalizeGlassLevel(value) {
+  return value === "clear" ? "clear" : "standard";
+}
 
 /**
  * 跨平台读取 CC Switch 当前 Claude 提供方（Windows 没有 printenv / sqlite3 时走这里）：
@@ -373,7 +379,10 @@ function sqlString(value) {
 function isWindowsPlatform() {
   try {
     if (typeof navigator === "undefined" || !navigator) return false;
-    return /win/i.test(`${String(navigator.platform || "")} ${String(navigator.userAgent || "")}`);
+    const platform = String(navigator.platform || "");
+    const ua = String(navigator.userAgent || "");
+    // 不能用 /win/i：macOS 的 "darwin" 也会命中。
+    return /^win/i.test(platform) || /Windows NT/i.test(ua);
   } catch {
     return false;
   }
@@ -558,6 +567,7 @@ function createMonitor(ctx) {
     limits: { phase: "idle", providers: [], error: null, consentBlocked: false, fetching: false, refreshedAt: null },
     ccswitch: { phase: "idle", quota: null, error: null, note: null, fetching: false, refreshedAt: null },
     excludedProviders: [],
+    glassLevel: "standard",
     refreshing: false,
   };
   const listeners = new Set();
@@ -576,6 +586,7 @@ function createMonitor(ctx) {
   let lastCcSwitchAt = 0;
   let homeDir = null;
   let selectionTouched = false;
+  let glassTouched = false;
 
   let changeTimer = null;
   let doneTimer = null;
@@ -1042,6 +1053,21 @@ function createMonitor(ctx) {
     }
   }
 
+  /** 切换液态玻璃程度（"clear" 清透 | "standard" 标准）并持久化。 */
+  function setGlassLevel(level) {
+    if (disposed) return;
+    const next = normalizeGlassLevel(level);
+    glassTouched = true;
+    if (state.glassLevel === next) return;
+    setState({ glassLevel: next });
+    try {
+      const pending = ctx.storage.set(GLASS_LEVEL_KEY, next);
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch {
+      /* 持久化失败时主题仍在本次会话生效 */
+    }
+  }
+
   function onPopoverOpen() {
     if (disposed) return;
     void loadUsage();
@@ -1130,6 +1156,18 @@ function createMonitor(ctx) {
       /* 读不到历史选择时按全部显示处理 */
     }
 
+    // 读取上次选择的液态玻璃程度（默认标准）。
+    try {
+      Promise.resolve(ctx.storage.get(GLASS_LEVEL_KEY))
+        .then((saved) => {
+          if (disposed || glassTouched) return;
+          if (saved === "clear" || saved === "standard") setState({ glassLevel: saved });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到历史主题时按标准玻璃处理 */
+    }
+
     void loadUsage();
     void wake();
     void initLimits();
@@ -1171,6 +1209,7 @@ function createMonitor(ctx) {
     retryUsage,
     retryLimits,
     toggleProvider,
+    setGlassLevel,
     onPopoverOpen,
   };
 }
@@ -1518,7 +1557,26 @@ function makeComponents(ctx, monitor) {
                 title: on ? `点击隐藏 ${opt.label}` : `点击显示 ${opt.label}`,
                 onClick: () => monitor.toggleProvider(opt.key),
               },
-              h("span", { className: "tub-toggle-box", "aria-hidden": "true" }, on ? "✓" : ""),
+              h(
+                "span",
+                { className: "tub-toggle-box", "aria-hidden": "true" },
+                on
+                  ? h(
+                      "svg",
+                      {
+                        width: 9,
+                        height: 9,
+                        viewBox: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        strokeWidth: 3.4,
+                        strokeLinecap: "round",
+                        strokeLinejoin: "round",
+                      },
+                      h("path", { d: "M5 12.5l4.2 4.2L19 7" }),
+                    )
+                  : null,
+              ),
               h("span", { className: "tub-toggle-lbl" }, opt.label),
             );
           }),
@@ -1612,12 +1670,14 @@ function makeComponents(ctx, monitor) {
     const footLeft = usage.scannedAt
       ? `用量来自本机 CLI 日志，不上传 · 扫描于 ${fmtAgo(nowMs - usage.scannedAt)}`
       : "用量来自本机 CLI 日志，不上传";
+    const glassLevel = normalizeGlassLevel(state.glassLevel);
+    const glassClass = `tub-glass tub-glass-${glassLevel}`;
 
     return h(
       "div",
       {
         ref: popRef,
-        className: "tub-root tub-pop",
+        className: `tub-root tub-pop ${glassClass}`,
         role: "dialog",
         "aria-label": "Token 用量详情",
         tabIndex: -1,
@@ -1625,6 +1685,8 @@ function makeComponents(ctx, monitor) {
           ? { left: `${pos.left}px`, bottom: `${pos.bottom}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px` }
           : { visibility: "hidden" },
       },
+      h("span", { key: "glass-aura", className: "tub-glass-aura", "aria-hidden": "true" }),
+      h("span", { key: "glass-rim", className: "tub-glass-rim", "aria-hidden": "true" }),
       h(
         "header",
         { className: "tub-pop-head" },
@@ -1658,6 +1720,34 @@ function makeComponents(ctx, monitor) {
       h(
         "div",
         { className: "tub-pop-body" },
+        h(
+          "div",
+          { className: "tub-theme-row" },
+          h("span", { className: "tub-theme-lbl" }, "液态玻璃"),
+          h(
+            "div",
+            { className: "tub-segment", role: "radiogroup", "aria-label": "液态玻璃程度" },
+            [
+              { id: "clear", label: "清透", hint: "更通透，模糊更强，玻璃感更明显" },
+              { id: "standard", label: "标准", hint: "更稳，可读性优先" },
+            ].map((opt) => {
+              const on = glassLevel === opt.id;
+              return h(
+                "button",
+                {
+                  key: opt.id,
+                  type: "button",
+                  role: "radio",
+                  "aria-checked": on,
+                  className: "tub-seg-btn" + (on ? " is-on" : ""),
+                  title: opt.hint,
+                  onClick: () => monitor.setGlassLevel(opt.id),
+                },
+                opt.label,
+              );
+            }),
+          ),
+        ),
         h(TodayCard, { sum: view.todaySum, today: view.today, usage, onRetry: props.onRetryUsage }),
         limitsBody,
         h(DaysCard, { days: view.days, today: view.today, weekSum: view.weekSum }),
@@ -1774,9 +1864,22 @@ function makeComponents(ctx, monitor) {
     const hostPending = (limits.phase === "idle" || limits.phase === "loading") && !limits.providers.length;
     const ccPending = (cc.phase === "idle" || cc.phase === "loading") && !ccQuota;
     const limitsPending = !view.primary && (hostPending || ccPending);
+    const usageLoading = usage.phase === "loading" && !usage.rows.length;
+    const usageFailed = usage.phase === "error" && !usage.rows.length;
+    const todayText = usageLoading ? "…" : usageFailed ? "—" : fmtTokens(view.todaySum.tokens);
 
-    // 底栏只放三个限额段（5h / 本周 / 本月），token 用量与明细都在点开后的详情里。
-    const chipChildren = [h(GaugeIcon, { key: "icon", size: 14, className: "tub-chip-icon" })];
+    // 底栏：今日消耗 token + 三个剩余限额段（5h / 本周 / 本月）；更细的用量在点击后的详情里。
+    const chipChildren = [
+      h("span", { key: "glass-aura", className: "tub-glass-aura", "aria-hidden": "true" }),
+      h("span", { key: "glass-rim", className: "tub-glass-rim", "aria-hidden": "true" }),
+      h(GaugeIcon, { key: "icon", size: 14, className: "tub-chip-icon" }),
+      h(
+        "span",
+        { key: "today", className: "tub-seg" },
+        h("span", { key: "lbl", className: "tub-lbl" }, "今日"),
+        h("b", { key: "val", className: "tub-num" + (usageLoading || usageFailed ? " is-empty" : "") }, todayText),
+      ),
+    ];
     const limitSlots = [
       { key: "session", label: "5h", w: view.session },
       { key: "weekly", label: "本周", w: view.weekly },
@@ -1807,9 +1910,11 @@ function makeComponents(ctx, monitor) {
       }
     };
 
+    const glassClass = `tub-glass tub-glass-${normalizeGlassLevel(snap.glassLevel)}`;
+
     return h(
       "span",
-      { className: "tub-root tub-chip-wrap" },
+      { className: `tub-root tub-chip-wrap ${glassClass}` },
       h(
         "button",
         {

@@ -1,26 +1,28 @@
 # Token 用量底栏（token-usage-bar）
 
-CC GUI 底栏插件（**macOS / Windows 通用**）：底栏只显示 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与限额卡片（可按供应商勾选显示）。
+CC GUI 底栏插件（**macOS / Windows 通用**）：底栏显示 **今日消耗 token**，以及 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与限额卡片（可按供应商勾选显示）；支持**液态玻璃**主题，程度可选**清透 / 标准**。
 
 ## 安装
 
 1. 打开 CC GUI → 侧边栏「插件」→「从本地目录安装」。
 2. 选择本仓库里的 `token-usage-bar/` 子目录（里面直接有 `manifest.json`）。
 3. 安装后底栏左侧应出现紧凑的限额芯片，例如（CC Switch 当前提供方为 OpenCode Go 时）：
-   `5h 余 34% · 本周 余 64% · 本月 余 77%`
+   `今日 1.2M · 5h 余 34% · 本周 余 64% · 本月 余 77%`
 4. 修改代码后再次「从本地目录安装」同一目录即可热重载；卸载在插件页操作。
 
 ## 显示内容
 
-底栏芯片只显示三个**剩余**额度段（点击可在详情里看到全部内容）：
+底栏芯片显示今日 token 与三个**剩余**额度段（点击可在详情里看到全部内容）：
 
 | 段 | 含义 | 数据来源 |
 |---|---|---|
+| 今日 X | 本地自然日 00:00 至今的总 token（输入 + 输出 + 缓存读 + 缓存写），悬停提示里写明 tokens | `ctx.usage.query` |
 | 5h 余 N% | 5 小时窗口剩余百分比（100 − 已用） | CC Switch → OpenCode Go `rolling`；否则官方限额 `five_hour` / `session` |
 | 本周 余 N% | 每周窗口剩余百分比 | CC Switch → OpenCode Go `weekly`；否则官方限额 `seven_day` / `weekly` |
 | 本月 余 N% | 每月窗口剩余百分比 | CC Switch → OpenCode Go `monthly`；否则官方限额里的 `kind: "other"`（按 28–31 天识别，如 Codex Free 的 `other:2592000`） |
 
 - 该来源没有某个窗口时对应段显示 `—`（加载中显示 `…`），悬停提示会写「暂无此窗口数据」或提供方状态。
+- 芯片 `flex: none` 不参与压缩、不会把数字裁掉；`tok` 单位已省略（悬停提示与详情里仍有）。窗口 ≤ 1024px 时隐藏左侧图标并收紧间距，≤ 860px 时再省略「余」字，保证 768px 宽（宿主隐藏状态栏的下限）以上都能完整显示。
 - 剩余 ≤ 30%（已用 ≥ 70%）变橙色，剩余 ≤ 10%（已用 ≥ 90%）变红色。
 - 底栏限额优先级：**CC Switch 当前启用的 OpenCode Go 配额（5h / 周 / 月）** → 没有时用宿主官方限额里的 Claude，其次 Codex。
 - 今日 / 本周 token 用量、近 7 天明细、供应商限额卡片（OpenCode Go、Claude、Codex，含模型级每周窗口、额外用量）都在点击后的详情里，可按供应商勾选显示；悬停也能看到今日 / 本周 token 与重置时间。
@@ -49,6 +51,27 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 - **供应商勾选**：详情顶部「显示」一行把 OpenCode Go / Claude / Codex 做成可切换标签，勾选几个就只显示几个限额卡片；选择用 `ctx.storage` 持久化（键 `hiddenProviders:v1`），下次打开或重启后保持。底栏百分比不受勾选影响。
 - **刷新**：右上角按钮重新读取本地日志、强制刷新官方限额并重查 CC Switch 配额；`Esc`、点击外部或再次点击芯片关闭弹层。
 
+## 液态玻璃主题
+
+底栏芯片与点击后的详情弹层都使用液态玻璃样式：
+
+- 半透明玻璃底 + `backdrop-filter` 模糊/饱和 + 顶部高光 + 柔和彩色投影；
+- 内部 4 团彩色光斑（蓝 / 粉 / 暖黄 / 青绿）缓慢漂移，形成"液态"流动感；
+- 1px 虹彩渐变描边沿边缘缓慢流动；芯片悬停/打开时还有一道扫过的流光；
+- 详情内卡片、按钮、勾选标签也同步半透明化，透出底下的弹层玻璃。
+
+详情顶部「液态玻璃」一行可切换程度，选择用 `ctx.storage` 持久化（键 `glassLevel:v1`），重启后保留：
+
+| 程度 | 效果 |
+|---|---|
+| **标准**（默认） | 底色约 48–58% 不透明，模糊 22 / 32px，饱和 185%，光斑透明度约 0.24–0.34 |
+| **清透** | 底色约 22–30% 不透明，模糊 30 / 46px，饱和 230%，光斑透明度约 0.44–0.62，虹彩描边和高光更强 |
+
+- 芯片同步跟随所选程度；底栏与弹层同时生效。
+- 只叠加在宿主语义 token 上，深色模式自动跟随；系统开启「减少动态效果」（`prefers-reduced-motion`）时停止漂移/流光动画。
+- 不支持 `backdrop-filter` 时自动降级为更实的底色与收敛的光斑（`@supports not`），不影响可读性。
+- 全部效果为纯 CSS（`styles.css` 末尾「液态玻璃主题」段落），不引入图片或外部资源。
+
 ## 自动刷新
 
 - 用量：每分钟重新查询；宿主扫描完成、轮次结束（`usage://done`，延迟 2s）会立即刷新；每 2 分钟调用一次 `usage.prices()` 保持宿主日志扫描器运行。
@@ -70,7 +93,7 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 | `usage.read` | 读取宿主从本机 CLI 日志算出的 token 统计 |
 | `limits.read` | 读取 Claude / Codex 官方订阅限额（宿主向官方接口查询；插件拿不到凭据） |
 | `events` | 订阅 `usage://updated` / `usage://done`，轮次结束尽快更新 |
-| `storage` | 记住详情里勾选了哪些供应商（`hiddenProviders:v1`） |
+| `storage` | 记住详情里勾选了哪些供应商（`hiddenProviders:v1`）和液态玻璃程度（`glassLevel:v1`） |
 | `exec:sqlite3` | macOS / Linux：只读查询 `~/.cc-switch/cc-switch.db`，并用 `readfile()` 读 `~/.cc-switch/live-state.json` 以确定当前路由 |
 | `exec:printenv` | macOS / Linux：读取 `HOME` 以定位 `~/.cc-switch` |
 | `exec:node` | Windows：用 `node -e` + 内置 `node:sqlite`（Node.js ≥ 22.5）只读 CC Switch 数据库；macOS / Linux 仅在 sqlite3 路径失败时回退 |
