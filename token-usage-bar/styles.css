@@ -370,6 +370,74 @@
   gap: 8px;
 }
 
+/* 供应商显示选择（详情里可勾选显示哪些卡片） */
+.tub-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.tub-picker-lbl {
+  margin-right: 1px;
+  color: var(--tub-fg-3);
+  font-size: 11px;
+}
+
+.tub-root .tub-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--tub-line);
+  border-radius: 999px;
+  background: var(--tub-bg-2);
+  color: var(--tub-fg-3);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.tub-root .tub-toggle:hover {
+  border-color: var(--tub-line-strong);
+  color: var(--tub-fg-2);
+}
+
+.tub-root .tub-toggle.is-on {
+  border-color: color-mix(in srgb, var(--tub-accent) 45%, var(--tub-line));
+  background: var(--tub-accent-bg);
+  color: var(--tub-fg);
+}
+
+.tub-toggle-box {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--tub-line-strong);
+  border-radius: 4px;
+  background: var(--tub-bg);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tub-toggle.is-on .tub-toggle-box {
+  border-color: var(--tub-accent);
+  background: var(--tub-accent);
+}
+
+.tub-toggle-lbl {
+  font-weight: 500;
+}
+
 .tub-provider {
   padding: 10px 12px;
 }

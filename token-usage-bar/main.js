@@ -33,6 +33,8 @@ const LIMITS_FRESH_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const CONSENT_PREFIX = "CredentialConsentRequired";
 const OPENCODE_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
+/** 详情里隐藏的供应商 key 列表（ctx.storage 持久化；空数组 = 全部显示）。 */
+const HIDDEN_PROVIDERS_KEY = "hiddenProviders:v1";
 
 /**
  * 跨平台读取 CC Switch 当前 Claude 提供方（Windows 没有 printenv / sqlite3 时走这里）：
@@ -555,6 +557,7 @@ function createMonitor(ctx) {
     usage: { phase: "loading", rows: [], firstDay: null, scannedAt: null, scanning: false, error: null },
     limits: { phase: "idle", providers: [], error: null, consentBlocked: false, fetching: false, refreshedAt: null },
     ccswitch: { phase: "idle", quota: null, error: null, note: null, fetching: false, refreshedAt: null },
+    excludedProviders: [],
     refreshing: false,
   };
   const listeners = new Set();
@@ -572,6 +575,7 @@ function createMonitor(ctx) {
   let ccswitchInFlight = null;
   let lastCcSwitchAt = 0;
   let homeDir = null;
+  let selectionTouched = false;
 
   let changeTimer = null;
   let doneTimer = null;
@@ -1023,6 +1027,21 @@ function createMonitor(ctx) {
     return fetchLimits(true, true).catch(() => {});
   }
 
+  /** 切换详情里某个供应商（"ccswitch" / "claude" / "codex"）的显示状态并持久化。 */
+  function toggleProvider(key) {
+    if (disposed || typeof key !== "string" || !key) return;
+    selectionTouched = true;
+    const cur = Array.isArray(state.excludedProviders) ? state.excludedProviders : [];
+    const next = cur.includes(key) ? cur.filter((k) => k !== key) : cur.concat([key]);
+    setState({ excludedProviders: next });
+    try {
+      const pending = ctx.storage.set(HIDDEN_PROVIDERS_KEY, next);
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch {
+      /* 持久化失败时选择仍在本次会话生效 */
+    }
+  }
+
   function onPopoverOpen() {
     if (disposed) return;
     void loadUsage();
@@ -1097,6 +1116,20 @@ function createMonitor(ctx) {
       document.addEventListener("visibilitychange", onVisible);
     }
 
+    // 读取上次在详情里勾选的供应商（隐藏列表）；加载完成前用户已点过则尊重新选择。
+    try {
+      Promise.resolve(ctx.storage.get(HIDDEN_PROVIDERS_KEY))
+        .then((saved) => {
+          if (disposed || selectionTouched || !Array.isArray(saved)) return;
+          const clean = saved.filter((k) => typeof k === "string" && k);
+          if (clean.length === 0) return;
+          setState({ excludedProviders: clean });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到历史选择时按全部显示处理 */
+    }
+
     void loadUsage();
     void wake();
     void initLimits();
@@ -1137,6 +1170,7 @@ function createMonitor(ctx) {
     refreshAll,
     retryUsage,
     retryLimits,
+    toggleProvider,
     onPopoverOpen,
   };
 }
@@ -1452,14 +1486,54 @@ function makeComponents(ctx, monitor) {
     });
 
     const ccQuota = cc.quota && Array.isArray(cc.quota.windows) && cc.quota.windows.length ? cc.quota : null;
+    const excluded = Array.isArray(state.excludedProviders) ? state.excludedProviders : [];
+    const isShown = (key) => !excluded.includes(key);
+
+    // 可选供应商：当前有配额的 CC Switch 提供方 + 宿主返回的 Claude / Codex。
+    const options = [];
+    if (ccQuota) options.push({ key: "ccswitch", label: providerLabel(ccQuota) });
+    for (const p of providers) options.push({ key: p.id, label: providerLabel(p) });
+
+    const ccSelected = isShown("ccswitch");
+    const visibleHostProviders = providers.filter((p) => isShown(p.id));
+    const hostAllHidden = providers.length > 0 && visibleHostProviders.length === 0;
+
     const blocks = [];
+    if (options.length > 0) {
+      blocks.push(
+        h(
+          "div",
+          { key: "picker", className: "tub-picker", role: "group", "aria-label": "选择详情里显示的供应商" },
+          h("span", { className: "tub-picker-lbl" }, "显示"),
+          options.map((opt) => {
+            const on = isShown(opt.key);
+            return h(
+              "button",
+              {
+                key: opt.key,
+                type: "button",
+                className: "tub-toggle" + (on ? " is-on" : ""),
+                role: "checkbox",
+                "aria-checked": on,
+                title: on ? `点击隐藏 ${opt.label}` : `点击显示 ${opt.label}`,
+                onClick: () => monitor.toggleProvider(opt.key),
+              },
+              h("span", { className: "tub-toggle-box", "aria-hidden": "true" }, on ? "✓" : ""),
+              h("span", { className: "tub-toggle-lbl" }, opt.label),
+            );
+          }),
+        ),
+      );
+    }
 
     if (ccQuota) {
-      blocks.push(h(ProviderCard, { key: "ccswitch", p: ccQuota, nowMs }));
-      if (cc.error) {
-        blocks.push(
-          h("div", { key: "cc-err", className: "tub-note tub-note-err" }, `CC Switch 配额刷新失败：${cc.error}（显示的是上次数据）`),
-        );
+      if (ccSelected) {
+        blocks.push(h(ProviderCard, { key: "ccswitch", p: ccQuota, nowMs }));
+        if (cc.error) {
+          blocks.push(
+            h("div", { key: "cc-err", className: "tub-note tub-note-err" }, `CC Switch 配额刷新失败：${cc.error}（显示的是上次数据）`),
+          );
+        }
       }
     } else if (cc.error) {
       blocks.push(
@@ -1474,54 +1548,59 @@ function makeComponents(ctx, monitor) {
       blocks.push(h("div", { key: "cc-note", className: "tub-note" }, cc.note));
     }
 
-    if (limits.consentBlocked) {
-      blocks.push(
-        h(
-          "div",
-          { key: "consent", className: "tub-alert" },
-          h("div", null, "尚未授权读取本机 CLI 登录信息，所以看不到 Claude / Codex 官方限额。用量统计不受影响。"),
-          h("div", { className: "tub-alert-sub" }, "点击重试会再次弹出授权确认；拒绝后需在 CC GUI 的插件详情页重新允许。"),
-          h(
-            "button",
-            { type: "button", className: "tub-btn tub-btn-sm", disabled: limits.fetching, onClick: props.onRetryLimits },
-            limits.fetching ? "等待授权…" : "重试",
-          ),
-        ),
-      );
-    } else if (providers.length > 0) {
-      for (const p of providers) blocks.push(h(ProviderCard, { key: p.id, p, nowMs }));
-      if (limits.error) {
+    if (!hostAllHidden) {
+      if (limits.consentBlocked) {
         blocks.push(
-          h("div", { key: "host-err", className: "tub-note tub-note-err" }, `官方限额刷新失败：${limits.error}（显示的是上次数据）`),
+          h(
+            "div",
+            { key: "consent", className: "tub-alert" },
+            h("div", null, "尚未授权读取本机 CLI 登录信息，所以看不到 Claude / Codex 官方限额。用量统计不受影响。"),
+            h("div", { className: "tub-alert-sub" }, "点击重试会再次弹出授权确认；拒绝后需在 CC GUI 的插件详情页重新允许。"),
+            h(
+              "button",
+              { type: "button", className: "tub-btn tub-btn-sm", disabled: limits.fetching, onClick: props.onRetryLimits },
+              limits.fetching ? "等待授权…" : "重试",
+            ),
+          ),
+        );
+      } else if (visibleHostProviders.length > 0) {
+        for (const p of visibleHostProviders) blocks.push(h(ProviderCard, { key: p.id, p, nowMs }));
+        if (limits.error) {
+          blocks.push(
+            h("div", { key: "host-err", className: "tub-note tub-note-err" }, `官方限额刷新失败：${limits.error}（显示的是上次数据）`),
+          );
+        }
+      } else if (limits.phase === "idle" || limits.phase === "loading") {
+        if (!ccQuota && !cc.error && !cc.note) {
+          blocks.push(h("div", { key: "host-loading", className: "tub-empty" }, "正在读取限额…"));
+        }
+      } else if (limits.error) {
+        blocks.push(
+          h(
+            "div",
+            { key: "host-err", className: "tub-alert" },
+            h("div", null, `官方限额读取失败：${limits.error}`),
+            h("div", { className: "tub-alert-sub" }, "可能是网络问题，稍后会自动重试；也可以点右上角「刷新」立即重试。"),
+            h(
+              "button",
+              { type: "button", className: "tub-btn tub-btn-sm", disabled: limits.fetching, onClick: props.onRetryLimits },
+              limits.fetching ? "重试中…" : "重试",
+            ),
+          ),
         );
       }
-    } else if (limits.phase === "idle" || limits.phase === "loading") {
-      if (!ccQuota && !cc.error && !cc.note) {
-        blocks.push(h("div", { key: "host-loading", className: "tub-empty" }, "正在读取限额…"));
-      }
-    } else if (limits.error) {
-      blocks.push(
-        h(
-          "div",
-          { key: "host-err", className: "tub-alert" },
-          h("div", null, `官方限额读取失败：${limits.error}`),
-          h("div", { className: "tub-alert-sub" }, "可能是网络问题，稍后会自动重试；也可以点右上角「刷新」立即重试。"),
-          h(
-            "button",
-            { type: "button", className: "tub-btn tub-btn-sm", disabled: limits.fetching, onClick: props.onRetryLimits },
-            limits.fetching ? "重试中…" : "重试",
-          ),
-        ),
-      );
     }
 
-    const cardCount = (ccQuota ? 1 : 0) + (limits.consentBlocked ? 0 : providers.length);
-    if (cardCount > 1 || ccQuota) {
+    const selectedCardCount = (ccQuota && ccSelected ? 1 : 0) + (limits.consentBlocked ? 0 : visibleHostProviders.length);
+    if (options.length > 0 && selectedCardCount === 0) {
+      blocks.push(h("div", { key: "none-selected", className: "tub-empty" }, "未选择任何供应商，点击上方标签即可重新显示。"));
+    }
+    if (options.length > 0) {
       blocks.push(
         h(
           "div",
           { key: "priority-note", className: "tub-note" },
-          "底栏百分比优先显示 CC Switch 配额（如 OpenCode Go），没有时显示 Claude / Codex 官方限额；全部提供方在这里列出。",
+          "底栏百分比始终优先显示 CC Switch 配额（如 OpenCode Go），没有时显示 Claude / Codex 官方限额；上方勾选只控制详情里显示哪些卡片。",
         ),
       );
     }

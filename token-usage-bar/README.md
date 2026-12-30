@@ -1,6 +1,6 @@
 # Token 用量底栏（token-usage-bar）
 
-CC GUI 底栏插件（**macOS / Windows 通用**）：底栏只显示 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与所有提供方的限额。
+CC GUI 底栏插件（**macOS / Windows 通用**）：底栏只显示 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与限额卡片（可按供应商勾选显示）。
 
 ## 安装
 
@@ -23,7 +23,7 @@ CC GUI 底栏插件（**macOS / Windows 通用**）：底栏只显示 **5h**、*
 - 该来源没有某个窗口时对应段显示 `—`（加载中显示 `…`），悬停提示会写「暂无此窗口数据」或提供方状态。
 - 剩余 ≤ 30%（已用 ≥ 70%）变橙色，剩余 ≤ 10%（已用 ≥ 90%）变红色。
 - 底栏限额优先级：**CC Switch 当前启用的 OpenCode Go 配额（5h / 周 / 月）** → 没有时用宿主官方限额里的 Claude，其次 Codex。
-- 今日 / 本周 token 用量、近 7 天明细、所有提供方（OpenCode Go、Claude、Codex，含模型级每周窗口、额外用量）都在点击后的详情里；悬停也能看到今日 / 本周 token 与重置时间。
+- 今日 / 本周 token 用量、近 7 天明细、供应商限额卡片（OpenCode Go、Claude、Codex，含模型级每周窗口、额外用量）都在点击后的详情里，可按供应商勾选显示；悬停也能看到今日 / 本周 token 与重置时间。
 
 ### CC Switch / OpenCode Go 配额怎么取
 
@@ -46,6 +46,7 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 - **今日用量**：总 token、估算费用（按宿主价格表）、输入 / 输出 / 缓存读 / 缓存写拆分、请求数。
 - **限额卡片**：OpenCode Go（标注 CC Switch）与 Claude / Codex 官方限额的**剩余百分比**、进度条（填充剩余量，细刻度表示窗口已流逝时间占比）、重置时间与倒计时；下方小字同时列出已用百分比。附带计划名、数据获取时间、额外用量；只返回月限额的套餐会注明没有 5 小时 / 每周窗口。
 - **近 7 天**：每天一行，含 token 数、估算费用和柱状条。
+- **供应商勾选**：详情顶部「显示」一行把 OpenCode Go / Claude / Codex 做成可切换标签，勾选几个就只显示几个限额卡片；选择用 `ctx.storage` 持久化（键 `hiddenProviders:v1`），下次打开或重启后保持。底栏百分比不受勾选影响。
 - **刷新**：右上角按钮重新读取本地日志、强制刷新官方限额并重查 CC Switch 配额；`Esc`、点击外部或再次点击芯片关闭弹层。
 
 ## 自动刷新
@@ -69,6 +70,7 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 | `usage.read` | 读取宿主从本机 CLI 日志算出的 token 统计 |
 | `limits.read` | 读取 Claude / Codex 官方订阅限额（宿主向官方接口查询；插件拿不到凭据） |
 | `events` | 订阅 `usage://updated` / `usage://done`，轮次结束尽快更新 |
+| `storage` | 记住详情里勾选了哪些供应商（`hiddenProviders:v1`） |
 | `exec:sqlite3` | macOS / Linux：只读查询 `~/.cc-switch/cc-switch.db`，并用 `readfile()` 读 `~/.cc-switch/live-state.json` 以确定当前路由 |
 | `exec:printenv` | macOS / Linux：读取 `HOME` 以定位 `~/.cc-switch` |
 | `exec:node` | Windows：用 `node -e` + 内置 `node:sqlite`（Node.js ≥ 22.5）只读 CC Switch 数据库；macOS / Linux 仅在 sqlite3 路径失败时回退 |
