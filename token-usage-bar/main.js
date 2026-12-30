@@ -47,6 +47,19 @@ const GLASS_SYNC_KEY = "glassSync:v1";
 const GLASS_BAR_KEY = "glassBar:v1";
 const GLASS_POP_KEY = "glassPop:v1";
 const DEFAULT_GLASS_COLOR = { mode: "gradient", solid: "#6cb8ff", from: "#6cb8ff", to: "#ff86d9" };
+/** 常用渐变预设：设置页「常用渐变」一键套用到起始色 / 结束色（from → to）。 */
+const GLASS_GRADIENT_PRESETS = [
+  { id: "blue-pink", label: "蓝粉", from: "#6cb8ff", to: "#ff86d9" },
+  { id: "aurora", label: "极光", from: "#43e97b", to: "#38f9d7" },
+  { id: "ocean", label: "海洋", from: "#4facfe", to: "#00f2fe" },
+  { id: "dusk", label: "紫霞", from: "#667eea", to: "#764ba2" },
+  { id: "lavender", label: "薰衣草", from: "#a18cd1", to: "#fbc2eb" },
+  { id: "sakura", label: "樱花", from: "#ff9a9e", to: "#fad0c4" },
+  { id: "sunset", label: "日落", from: "#fa709a", to: "#fee140" },
+  { id: "warm", label: "暖阳", from: "#f6d365", to: "#fda085" },
+  { id: "mint", label: "薄荷", from: "#84fab0", to: "#8fd3f4" },
+  { id: "neon", label: "霓虹", from: "#f093fb", to: "#f5576c" },
+];
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 /** 近 7 天列表排序：asc（正序，早→晚）| desc（逆序，晚→早）；ctx.storage 持久化。 */
 const DAYS_ORDER_KEY = "daysOrder:v1";
@@ -72,6 +85,12 @@ function normalizeGlassColor(value) {
     from: normalizeHexColor(src.from, DEFAULT_GLASS_COLOR.from),
     to: normalizeHexColor(src.to, DEFAULT_GLASS_COLOR.to),
   };
+}
+
+/** 当前渐变颜色命中了哪个常用预设（未命中 = 自定义）。 */
+function findGlassGradientPreset(color) {
+  const c = normalizeGlassColor(color);
+  return GLASS_GRADIENT_PRESETS.find((p) => p.from === c.from && p.to === c.to) || null;
 }
 
 /** 颜色模式 → 两个 tint 变量：纯色时 a=b；渐变时 a=起始色、b=结束色。 */
@@ -2119,6 +2138,7 @@ function makeComponents(ctx, monitor) {
     const glassOn = cfg.enabled;
     const level = cfg.level;
     const color = cfg.color;
+    const activePreset = findGlassGradientPreset(color);
     const daysOrder = normalizeDaysOrder(snap.daysOrder);
     const levels = [
       { id: "clear", label: "清透", hint: "更通透，模糊更强，光斑和虹彩描边更明显" },
@@ -2337,7 +2357,13 @@ function makeComponents(ctx, monitor) {
             "div",
             { className: "tub-set-info" },
             h("div", { className: "tub-set-title tub-set-title-sm" }, (color.mode === "gradient" ? "渐变颜色" : "颜色") + scopeSuffix),
-            h("div", { className: "tub-set-desc" }, "点击色块自定义液态玻璃的主色调（仅在液态玻璃开启时生效）。"),
+            h(
+              "div",
+              { className: "tub-set-desc" },
+              color.mode === "gradient"
+                ? "点击色块自定义主色调，或在下方常用渐变里一键套用（仅在液态玻璃开启时生效）。"
+                : "点击色块自定义液态玻璃的主色调（仅在液态玻璃开启时生效）。",
+            ),
           ),
           h(
             "div",
@@ -2347,6 +2373,51 @@ function makeComponents(ctx, monitor) {
               : [colorField("颜色", "solid", color.solid)],
           ),
         ),
+        color.mode === "gradient"
+          ? h(
+              "div",
+              { className: "tub-set-row tub-grad-row" + (glassOn ? "" : " is-disabled") },
+              h(
+                "div",
+                { className: "tub-set-info" },
+                h("div", { className: "tub-set-title tub-set-title-sm" }, "常用渐变" + scopeSuffix),
+                h(
+                  "div",
+                  { className: "tub-set-desc" },
+                  activePreset
+                    ? `当前套用「${activePreset.label}」${activePreset.from} → ${activePreset.to}；可用上方色块继续微调。`
+                    : "当前为自定义渐变；点击色块一键套用，再用上方色块微调。",
+                ),
+              ),
+              h(
+                "div",
+                { className: "tub-grad-presets", role: "group", "aria-label": "常用渐变色" + scopeSuffix },
+                GLASS_GRADIENT_PRESETS.map((preset) => {
+                  const on = !!activePreset && activePreset.id === preset.id;
+                  return h(
+                    "button",
+                    {
+                      key: preset.id,
+                      type: "button",
+                      className: "tub-grad-preset" + (on ? " is-on" : ""),
+                      disabled: !glassOn,
+                      "aria-pressed": on,
+                      "aria-label": `${preset.label}渐变 ${preset.from} → ${preset.to}`,
+                      title: `${preset.label} ${preset.from} → ${preset.to}`,
+                      onClick: () =>
+                        monitor.setGlassColor({ mode: "gradient", from: preset.from, to: preset.to }, scope),
+                    },
+                    h("span", {
+                      className: "tub-grad-swatch",
+                      style: { backgroundImage: `linear-gradient(135deg, ${preset.from}, ${preset.to})` },
+                      "aria-hidden": "true",
+                    }),
+                    h("span", { className: "tub-grad-name" }, preset.label),
+                  );
+                }),
+              ),
+            )
+          : null,
       ),
       h(
         "section",
