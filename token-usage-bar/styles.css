@@ -1146,7 +1146,7 @@
   }
 }
 
-/* ---- 近 7 天排序切换（正序 / 逆序） ---- */
+/* ---- 近 7 天卡片头部（日期在本周用量右侧；排序设置已移到设置页） ---- */
 
 .tub-days-head {
   flex-wrap: wrap;
@@ -1158,16 +1158,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.tub-order-seg {
-  padding: 1px;
-}
-
-.tub-root .tub-order-seg .tub-seg-btn {
-  height: 19px;
-  padding: 0 7px;
-  font-size: 10.5px;
 }
 
 /* 关闭液态玻璃时（根节点没有 tub-glass）：隐藏装饰层，只走基础样式 */

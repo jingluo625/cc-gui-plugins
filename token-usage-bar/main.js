@@ -41,6 +41,11 @@ const GLASS_LEVEL_KEY = "glassLevel:v1";
 const GLASS_ENABLED_KEY = "glassEnabled:v1";
 /** 液态玻璃自定义颜色：{ mode: "gradient"|"solid", solid, from, to }；ctx.storage 持久化。 */
 const GLASS_COLOR_KEY = "glassColor:v1";
+/** 液态玻璃是否同步：true（默认）底栏与详情共用一套设置；false 各自独立。 */
+const GLASS_SYNC_KEY = "glassSync:v1";
+/** 同步关闭时底栏 / 详情的独立液态玻璃配置：{ enabled, level, color }。 */
+const GLASS_BAR_KEY = "glassBar:v1";
+const GLASS_POP_KEY = "glassPop:v1";
 const DEFAULT_GLASS_COLOR = { mode: "gradient", solid: "#6cb8ff", from: "#6cb8ff", to: "#ff86d9" };
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 /** 近 7 天列表排序：asc（正序，早→晚）| desc（逆序，晚→早）；ctx.storage 持久化。 */
@@ -51,7 +56,7 @@ function normalizeGlassLevel(value) {
 }
 
 function normalizeDaysOrder(value) {
-  return value === "desc" ? "desc" : "asc";
+  return value === "asc" ? "asc" : "desc";
 }
 
 function normalizeHexColor(value, fallback) {
@@ -73,6 +78,46 @@ function normalizeGlassColor(value) {
 function glassTintPair(color) {
   const c = normalizeGlassColor(color);
   return c.mode === "solid" ? { a: c.solid, b: c.solid } : { a: c.from, b: c.to };
+}
+
+function defaultGlassConfig() {
+  return { enabled: true, level: "standard", color: normalizeGlassColor(DEFAULT_GLASS_COLOR) };
+}
+
+/** 规范化一份独立液态玻璃配置；缺失字段回退到 fallback（再回退默认值）。 */
+function normalizeGlassConfig(value, fallback) {
+  const src = value && typeof value === "object" ? value : {};
+  const base = fallback && typeof fallback === "object" ? fallback : null;
+  const rawColor = src.color != null ? src.color : base ? base.color : null;
+  return {
+    enabled:
+      typeof src.enabled === "boolean"
+        ? src.enabled
+        : base && typeof base.enabled === "boolean"
+          ? base.enabled
+          : true,
+    level:
+      src.level === "clear" || src.level === "standard"
+        ? src.level
+        : base
+          ? normalizeGlassLevel(base.level)
+          : "standard",
+    color: normalizeGlassColor(rawColor == null ? DEFAULT_GLASS_COLOR : rawColor),
+  };
+}
+
+/**
+ * 取某个目标（"bar" 底栏 | "pop" 详情 | "shared" 共用）当前生效的液态玻璃配置。
+ * 同步开启时三者一致；同步关闭时 bar / pop 各用独立配置（缺失回退到共用值）。
+ */
+function glassConfigFor(state, target) {
+  const shared = {
+    enabled: state.glassEnabled !== false,
+    level: normalizeGlassLevel(state.glassLevel),
+    color: normalizeGlassColor(state.glassColor),
+  };
+  if (state.glassSync !== false || target === "shared") return shared;
+  return normalizeGlassConfig(target === "pop" ? state.glassPop : state.glassBar, shared);
 }
 
 /**
@@ -603,7 +648,10 @@ function createMonitor(ctx) {
     glassLevel: "standard",
     glassEnabled: true,
     glassColor: normalizeGlassColor(DEFAULT_GLASS_COLOR),
-    daysOrder: "asc",
+    glassSync: true,
+    glassBar: defaultGlassConfig(),
+    glassPop: defaultGlassConfig(),
+    daysOrder: "desc",
     refreshing: false,
   };
   const listeners = new Set();
@@ -625,6 +673,9 @@ function createMonitor(ctx) {
   let glassTouched = false;
   let glassEnabledTouched = false;
   let glassColorTouched = false;
+  let glassSyncTouched = false;
+  let glassBarTouched = false;
+  let glassPopTouched = false;
   let daysOrderTouched = false;
 
   let changeTimer = null;
@@ -1092,50 +1143,120 @@ function createMonitor(ctx) {
     }
   }
 
-  /** 开关液态玻璃（true 开启 | false 经典纯色）并持久化。 */
-  function setGlassEnabled(enabled) {
-    if (disposed) return;
-    const next = enabled !== false;
-    glassEnabledTouched = true;
-    if (state.glassEnabled === next) return;
-    setState({ glassEnabled: next });
+  function persistStorage(key, value) {
     try {
-      const pending = ctx.storage.set(GLASS_ENABLED_KEY, next);
+      const pending = ctx.storage.set(key, value);
       if (pending && typeof pending.catch === "function") pending.catch(() => {});
     } catch {
-      /* 持久化失败时开关仍在本次会话生效 */
+      /* 持久化失败时设置仍在本次会话生效 */
     }
+  }
+
+  /** 把调用方给的 scope 归一为当前生效目标：同步开启时始终走共用设置。 */
+  function glassScopeOf(scope) {
+    if (state.glassSync !== false) return "shared";
+    if (scope === "bar" || scope === "pop") return scope;
+    return "shared";
+  }
+
+  /** 开关液态玻璃（true 开启 | false 经典纯色）并持久化；scope: shared | bar | pop。 */
+  function setGlassEnabled(enabled, scope) {
+    if (disposed) return;
+    const next = enabled !== false;
+    const target = glassScopeOf(scope);
+    if (target === "shared") {
+      glassEnabledTouched = true;
+      if (state.glassEnabled === next) return;
+      setState({ glassEnabled: next });
+      persistStorage(GLASS_ENABLED_KEY, next);
+      return;
+    }
+    if (target === "pop") glassPopTouched = true;
+    else glassBarTouched = true;
+    const cur = glassConfigFor(state, target);
+    if (cur.enabled === next) return;
+    const value = { ...cur, enabled: next };
+    setState(target === "pop" ? { glassPop: value } : { glassBar: value });
+    persistStorage(target === "pop" ? GLASS_POP_KEY : GLASS_BAR_KEY, value);
   }
 
   /** 更新液态玻璃自定义颜色（可只传需要改的字段：mode / solid / from / to）并持久化。 */
-  function setGlassColor(patch) {
+  function setGlassColor(patch, scope) {
     if (disposed) return;
-    glassColorTouched = true;
-    const cur = normalizeGlassColor(state.glassColor);
-    const next = normalizeGlassColor({ ...cur, ...(patch && typeof patch === "object" ? patch : {}) });
-    if (next.mode === cur.mode && next.solid === cur.solid && next.from === cur.from && next.to === cur.to) return;
-    setState({ glassColor: next });
-    try {
-      const pending = ctx.storage.set(GLASS_COLOR_KEY, next);
-      if (pending && typeof pending.catch === "function") pending.catch(() => {});
-    } catch {
-      /* 持久化失败时颜色仍在本次会话生效 */
+    const target = glassScopeOf(scope);
+    const p = patch && typeof patch === "object" ? patch : {};
+    const sameColor = (a, b) =>
+      a.mode === b.mode && a.solid === b.solid && a.from === b.from && a.to === b.to;
+    if (target === "shared") {
+      glassColorTouched = true;
+      const cur = normalizeGlassColor(state.glassColor);
+      const next = normalizeGlassColor({ ...cur, ...p });
+      if (sameColor(next, cur)) return;
+      setState({ glassColor: next });
+      persistStorage(GLASS_COLOR_KEY, next);
+      return;
     }
+    if (target === "pop") glassPopTouched = true;
+    else glassBarTouched = true;
+    const cur = glassConfigFor(state, target);
+    const nextColor = normalizeGlassColor({ ...cur.color, ...p });
+    if (sameColor(nextColor, cur.color)) return;
+    const value = { ...cur, color: nextColor };
+    setState(target === "pop" ? { glassPop: value } : { glassBar: value });
+    persistStorage(target === "pop" ? GLASS_POP_KEY : GLASS_BAR_KEY, value);
   }
 
   /** 切换液态玻璃程度（"clear" 清透 | "standard" 标准）并持久化。 */
-  function setGlassLevel(level) {
+  function setGlassLevel(level, scope) {
     if (disposed) return;
     const next = normalizeGlassLevel(level);
-    glassTouched = true;
-    if (state.glassLevel === next) return;
-    setState({ glassLevel: next });
-    try {
-      const pending = ctx.storage.set(GLASS_LEVEL_KEY, next);
-      if (pending && typeof pending.catch === "function") pending.catch(() => {});
-    } catch {
-      /* 持久化失败时主题仍在本次会话生效 */
+    const target = glassScopeOf(scope);
+    if (target === "shared") {
+      glassTouched = true;
+      if (state.glassLevel === next) return;
+      setState({ glassLevel: next });
+      persistStorage(GLASS_LEVEL_KEY, next);
+      return;
     }
+    if (target === "pop") glassPopTouched = true;
+    else glassBarTouched = true;
+    const cur = glassConfigFor(state, target);
+    if (cur.level === next) return;
+    const value = { ...cur, level: next };
+    setState(target === "pop" ? { glassPop: value } : { glassBar: value });
+    persistStorage(target === "pop" ? GLASS_POP_KEY : GLASS_BAR_KEY, value);
+  }
+
+  /** 切换底栏 / 详情是否同步：
+   *  开启时把 sourceScope 的当前配置同步写入两边（共用键）；
+   *  关闭时两边先继承当前共用配置，之后各自独立保存。 */
+  function setGlassSync(enabled, sourceScope) {
+    if (disposed) return;
+    const on = enabled !== false;
+    glassSyncTouched = true;
+    if (state.glassSync === on) return;
+    if (on) {
+      const src = glassConfigFor(state, sourceScope === "pop" ? "pop" : "bar");
+      const color = normalizeGlassColor(src.color);
+      const level = normalizeGlassLevel(src.level);
+      glassTouched = true;
+      glassEnabledTouched = true;
+      glassColorTouched = true;
+      setState({ glassSync: true, glassEnabled: src.enabled, glassLevel: level, glassColor: color });
+      persistStorage(GLASS_ENABLED_KEY, src.enabled);
+      persistStorage(GLASS_LEVEL_KEY, level);
+      persistStorage(GLASS_COLOR_KEY, color);
+    } else {
+      const shared = glassConfigFor(state, "shared");
+      const bar = { ...shared, color: { ...shared.color } };
+      const pop = { ...shared, color: { ...shared.color } };
+      glassBarTouched = true;
+      glassPopTouched = true;
+      setState({ glassSync: false, glassBar: bar, glassPop: pop });
+      persistStorage(GLASS_BAR_KEY, bar);
+      persistStorage(GLASS_POP_KEY, pop);
+    }
+    persistStorage(GLASS_SYNC_KEY, on);
   }
 
   /** 切换近 7 天列表排序（"asc" 正序 | "desc" 逆序）并持久化。 */
@@ -1277,7 +1398,43 @@ function createMonitor(ctx) {
       /* 读不到历史颜色时按默认蓝粉渐变处理 */
     }
 
-    // 读取上次选择的近 7 天排序（默认正序）。
+    // 读取底栏 / 详情是否同步液态玻璃设置（默认同步）。
+    try {
+      Promise.resolve(ctx.storage.get(GLASS_SYNC_KEY))
+        .then((saved) => {
+          if (disposed || glassSyncTouched || typeof saved !== "boolean") return;
+          setState({ glassSync: saved });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到历史同步设置时按同步处理 */
+    }
+
+    // 读取同步关闭时底栏独立的液态玻璃配置。
+    try {
+      Promise.resolve(ctx.storage.get(GLASS_BAR_KEY))
+        .then((saved) => {
+          if (disposed || glassBarTouched || !saved || typeof saved !== "object") return;
+          setState({ glassBar: normalizeGlassConfig(saved) });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到底栏独立配置时回退共用设置 */
+    }
+
+    // 读取同步关闭时详情独立的液态玻璃配置。
+    try {
+      Promise.resolve(ctx.storage.get(GLASS_POP_KEY))
+        .then((saved) => {
+          if (disposed || glassPopTouched || !saved || typeof saved !== "object") return;
+          setState({ glassPop: normalizeGlassConfig(saved) });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到详情独立配置时回退共用设置 */
+    }
+
+    // 读取上次选择的近 7 天排序（默认逆序）。
     try {
       Promise.resolve(ctx.storage.get(DAYS_ORDER_KEY))
         .then((saved) => {
@@ -1333,6 +1490,7 @@ function createMonitor(ctx) {
     setGlassEnabled,
     setGlassLevel,
     setGlassColor,
+    setGlassSync,
     setDaysOrder,
     onPopoverOpen,
   };
@@ -1553,7 +1711,6 @@ function makeComponents(ctx, monitor) {
     const weekSum = props.weekSum;
     const order = normalizeDaysOrder(props.order);
     const ordered = order === "desc" ? days.slice().reverse() : days;
-    const onOrderChange = props.onOrderChange;
     const max = Math.max(1, ...days.map((d) => d.tokens));
     return h(
       "div",
@@ -1566,31 +1723,6 @@ function makeComponents(ctx, monitor) {
           "div",
           { className: "tub-days-tools" },
           h("span", { className: "tub-card-date" }, `本周（周一至今）${fmtTokens(weekSum.tokens)} tok`),
-          h(
-            "div",
-            { className: "tub-segment tub-order-seg", role: "radiogroup", "aria-label": "近 7 天排序" },
-            [
-              { id: "asc", label: "正序", hint: "按日期从早到晚（今天在最下面）" },
-              { id: "desc", label: "逆序", hint: "按日期从晚到早（今天在最上面）" },
-            ].map((opt) => {
-              const on = order === opt.id;
-              return h(
-                "button",
-                {
-                  key: opt.id,
-                  type: "button",
-                  role: "radio",
-                  "aria-checked": on,
-                  className: "tub-seg-btn" + (on ? " is-on" : ""),
-                  title: opt.hint,
-                  onClick: () => {
-                    if (typeof onOrderChange === "function") onOrderChange(opt.id);
-                  },
-                },
-                opt.label,
-              );
-            }),
-          ),
         ),
       ),
       h(
@@ -1826,10 +1958,11 @@ function makeComponents(ctx, monitor) {
     const footLeft = usage.scannedAt
       ? `用量来自本机 CLI 日志，不上传 · 扫描于 ${fmtAgo(nowMs - usage.scannedAt)}`
       : "用量来自本机 CLI 日志，不上传";
-    const glassLevel = normalizeGlassLevel(state.glassLevel);
-    const glassOn = state.glassEnabled !== false;
+    const popGlass = glassConfigFor(state, "pop");
+    const glassLevel = popGlass.level;
+    const glassOn = popGlass.enabled;
     const glassClass = glassOn ? `tub-glass tub-glass-${glassLevel}` : "";
-    const tint = glassTintPair(state.glassColor);
+    const tint = glassTintPair(popGlass.color);
     const tintStyle = { "--tub-tint-a": tint.a, "--tub-tint-b": tint.b };
 
     return h(
@@ -1896,7 +2029,6 @@ function makeComponents(ctx, monitor) {
           today: view.today,
           weekSum: view.weekSum,
           order: state.daysOrder,
-          onOrderChange: monitor.setDaysOrder,
         }),
       ),
       h("footer", { className: "tub-foot" }, h("span", null, footLeft)),
@@ -1970,18 +2102,24 @@ function makeComponents(ctx, monitor) {
     return lines.join("\n");
   }
 
-  /** 设置页：主题（液态玻璃开关 + 程度：清透 / 标准）。 */
+  /** 设置页：主题（液态玻璃同步 / 底栏与详情分别设置、开关、程度、颜色）。 */
   function SettingsSection() {
     const [snap, setSnap] = useState(() => monitor.getState());
+    const [scopeTab, setScopeTab] = useState("bar");
     useEffect(() => {
       const unsubscribe = monitor.subscribe(() => setSnap(monitor.getState()));
       setSnap(monitor.getState());
       return unsubscribe;
     }, []);
 
-    const glassOn = snap.glassEnabled !== false;
-    const level = normalizeGlassLevel(snap.glassLevel);
-    const color = normalizeGlassColor(snap.glassColor);
+    const sync = snap.glassSync !== false;
+    const scope = sync ? "shared" : scopeTab === "pop" ? "pop" : "bar";
+    const scopeLabel = scope === "pop" ? "详情" : "底栏";
+    const cfg = glassConfigFor(snap, scope);
+    const glassOn = cfg.enabled;
+    const level = cfg.level;
+    const color = cfg.color;
+    const daysOrder = normalizeDaysOrder(snap.daysOrder);
     const levels = [
       { id: "clear", label: "清透", hint: "更通透，模糊更强，光斑和虹彩描边更明显" },
       { id: "standard", label: "标准", hint: "更稳，可读性优先" },
@@ -1990,6 +2128,11 @@ function makeComponents(ctx, monitor) {
       { id: "gradient", label: "渐变", hint: "起始色 → 结束色斜向渐变，光斑与描边同步渐变" },
       { id: "solid", label: "纯色", hint: "整块液态玻璃使用同一主色" },
     ];
+    const scopeOptions = [
+      { id: "bar", label: "底栏", hint: "单独设置底栏芯片的液态玻璃" },
+      { id: "pop", label: "详情", hint: "单独设置点击后详情弹层的液态玻璃" },
+    ];
+    const scopeSuffix = sync ? "" : `（${scopeLabel}）`;
     const colorField = (label, key, value) =>
       h(
         "label",
@@ -2004,8 +2147,8 @@ function makeComponents(ctx, monitor) {
             value,
             disabled: !glassOn,
             "aria-label": label,
-            onInput: (e) => monitor.setGlassColor({ [key]: e.target.value }),
-            onChange: (e) => monitor.setGlassColor({ [key]: e.target.value }),
+            onInput: (e) => monitor.setGlassColor({ [key]: e.target.value }, scope),
+            onChange: (e) => monitor.setGlassColor({ [key]: e.target.value }, scope),
           }),
           h("code", { className: "tub-color-hex" }, value),
         ),
@@ -2023,11 +2166,82 @@ function makeComponents(ctx, monitor) {
           h(
             "div",
             { className: "tub-set-info" },
-            h("div", { className: "tub-set-title" }, "液态玻璃"),
+            h("div", { className: "tub-set-title" }, "同步底栏与详情"),
             h(
               "div",
               { className: "tub-set-desc" },
-              "底栏芯片与点击后的详情弹层使用半透明玻璃、流动彩色光斑和虹彩描边；关闭后回到经典纯色样式。",
+              sync
+                ? "底栏与详情共用同一套液态玻璃开关、程度与颜色；关闭后可分别设置。"
+                : `底栏与详情各自保存液态玻璃开关、程度与颜色；开启后会用「${scopeLabel}」的设置覆盖两边并恢复同步。`,
+            ),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              role: "switch",
+              "aria-checked": sync,
+              "aria-label": "同步底栏与详情",
+              className: "tub-switch" + (sync ? " is-on" : ""),
+              title: sync ? "点击关闭同步，分别设置底栏与详情" : "点击开启同步，底栏与详情使用同一套设置",
+              onClick: () => monitor.setGlassSync(!sync, scopeTab),
+            },
+            h("span", { className: "tub-switch-thumb", "aria-hidden": "true" }),
+          ),
+        ),
+        sync
+          ? null
+          : h(
+              "div",
+              { className: "tub-set-row" },
+              h(
+                "div",
+                { className: "tub-set-info" },
+                h("div", { className: "tub-set-title tub-set-title-sm" }, "分别设置对象"),
+                h(
+                  "div",
+                  { className: "tub-set-desc" },
+                  scope === "pop"
+                    ? "当前编辑：详情弹层（点击底栏芯片后弹出的面板）。"
+                    : "当前编辑：底栏芯片（状态栏里的限额条）。",
+                ),
+              ),
+              h(
+                "div",
+                { className: "tub-segment", role: "radiogroup", "aria-label": "分别设置对象" },
+                scopeOptions.map((opt) => {
+                  const on = scopeTab === opt.id;
+                  return h(
+                    "button",
+                    {
+                      key: opt.id,
+                      type: "button",
+                      role: "radio",
+                      "aria-checked": on,
+                      className: "tub-seg-btn" + (on ? " is-on" : ""),
+                      title: opt.hint,
+                      onClick: () => setScopeTab(opt.id),
+                    },
+                    opt.label,
+                  );
+                }),
+              ),
+            ),
+        h(
+          "div",
+          { className: "tub-set-row" },
+          h(
+            "div",
+            { className: "tub-set-info" },
+            h("div", { className: "tub-set-title" + (sync ? "" : " tub-set-title-sm") }, "液态玻璃" + scopeSuffix),
+            h(
+              "div",
+              { className: "tub-set-desc" },
+              sync
+                ? "底栏芯片与点击后的详情弹层使用半透明玻璃、流动彩色光斑和虹彩描边；关闭后回到经典纯色样式。"
+                : scope === "pop"
+                  ? "详情弹层使用半透明玻璃、流动彩色光斑和虹彩描边；关闭后详情回到经典纯色样式。"
+                  : "底栏芯片使用半透明玻璃、流动彩色光斑和虹彩描边；关闭后底栏回到经典纯色样式。",
             ),
           ),
           h(
@@ -2036,10 +2250,10 @@ function makeComponents(ctx, monitor) {
               type: "button",
               role: "switch",
               "aria-checked": glassOn,
-              "aria-label": "液态玻璃",
+              "aria-label": "液态玻璃" + scopeSuffix,
               className: "tub-switch" + (glassOn ? " is-on" : ""),
               title: glassOn ? "点击关闭液态玻璃" : "点击开启液态玻璃",
-              onClick: () => monitor.setGlassEnabled(!glassOn),
+              onClick: () => monitor.setGlassEnabled(!glassOn, scope),
             },
             h("span", { className: "tub-switch-thumb", "aria-hidden": "true" }),
           ),
@@ -2050,7 +2264,7 @@ function makeComponents(ctx, monitor) {
           h(
             "div",
             { className: "tub-set-info" },
-            h("div", { className: "tub-set-title tub-set-title-sm" }, "液态玻璃程度"),
+            h("div", { className: "tub-set-title tub-set-title-sm" }, "液态玻璃程度" + scopeSuffix),
             h(
               "div",
               { className: "tub-set-desc" },
@@ -2059,7 +2273,7 @@ function makeComponents(ctx, monitor) {
           ),
           h(
             "div",
-            { className: "tub-segment tub-level-seg", role: "radiogroup", "aria-label": "液态玻璃程度" },
+            { className: "tub-segment tub-level-seg", role: "radiogroup", "aria-label": "液态玻璃程度" + scopeSuffix },
             levels.map((opt) => {
               const on = level === opt.id;
               return h(
@@ -2072,7 +2286,7 @@ function makeComponents(ctx, monitor) {
                   disabled: !glassOn,
                   className: "tub-seg-btn" + (on ? " is-on" : ""),
                   title: opt.hint,
-                  onClick: () => monitor.setGlassLevel(opt.id),
+                  onClick: () => monitor.setGlassLevel(opt.id, scope),
                 },
                 opt.label,
               );
@@ -2085,7 +2299,7 @@ function makeComponents(ctx, monitor) {
           h(
             "div",
             { className: "tub-set-info" },
-            h("div", { className: "tub-set-title tub-set-title-sm" }, "颜色类型"),
+            h("div", { className: "tub-set-title tub-set-title-sm" }, "颜色类型" + scopeSuffix),
             h(
               "div",
               { className: "tub-set-desc" },
@@ -2096,7 +2310,7 @@ function makeComponents(ctx, monitor) {
           ),
           h(
             "div",
-            { className: "tub-segment tub-color-mode", role: "radiogroup", "aria-label": "颜色类型" },
+            { className: "tub-segment tub-color-mode", role: "radiogroup", "aria-label": "颜色类型" + scopeSuffix },
             colorModes.map((opt) => {
               const on = color.mode === opt.id;
               return h(
@@ -2109,7 +2323,7 @@ function makeComponents(ctx, monitor) {
                   disabled: !glassOn,
                   className: "tub-seg-btn" + (on ? " is-on" : ""),
                   title: opt.hint,
-                  onClick: () => monitor.setGlassColor({ mode: opt.id }),
+                  onClick: () => monitor.setGlassColor({ mode: opt.id }, scope),
                 },
                 opt.label,
               );
@@ -2122,7 +2336,7 @@ function makeComponents(ctx, monitor) {
           h(
             "div",
             { className: "tub-set-info" },
-            h("div", { className: "tub-set-title tub-set-title-sm" }, color.mode === "gradient" ? "渐变颜色" : "颜色"),
+            h("div", { className: "tub-set-title tub-set-title-sm" }, (color.mode === "gradient" ? "渐变颜色" : "颜色") + scopeSuffix),
             h("div", { className: "tub-set-desc" }, "点击色块自定义液态玻璃的主色调（仅在液态玻璃开启时生效）。"),
           ),
           h(
@@ -2131,6 +2345,49 @@ function makeComponents(ctx, monitor) {
             color.mode === "gradient"
               ? [colorField("起始色", "from", color.from), colorField("结束色", "to", color.to)]
               : [colorField("颜色", "solid", color.solid)],
+          ),
+        ),
+      ),
+      h(
+        "section",
+        { className: "tub-set-card" },
+        h(
+          "div",
+          { className: "tub-set-row" },
+          h(
+            "div",
+            { className: "tub-set-info" },
+            h("div", { className: "tub-set-title tub-set-title-sm" }, "近 7 天用量排序"),
+            h(
+              "div",
+              { className: "tub-set-desc" },
+              daysOrder === "desc"
+                ? "逆序：今天在最上面，按日期从晚到早排列（默认）。"
+                : "正序：今天在最下面，按日期从早到晚排列。",
+            ),
+          ),
+          h(
+            "div",
+            { className: "tub-segment", role: "radiogroup", "aria-label": "近 7 天用量排序" },
+            [
+              { id: "asc", label: "正序", hint: "按日期从早到晚（今天在最下面）" },
+              { id: "desc", label: "逆序", hint: "按日期从晚到早（今天在最上面）" },
+            ].map((opt) => {
+              const on = daysOrder === opt.id;
+              return h(
+                "button",
+                {
+                  key: opt.id,
+                  type: "button",
+                  role: "radio",
+                  "aria-checked": on,
+                  className: "tub-seg-btn" + (on ? " is-on" : ""),
+                  title: opt.hint,
+                  onClick: () => monitor.setDaysOrder(opt.id),
+                },
+                opt.label,
+              );
+            }),
           ),
         ),
       ),
@@ -2182,7 +2439,8 @@ function makeComponents(ctx, monitor) {
     const usageFailed = usage.phase === "error" && !usage.rows.length;
     const todayText = usageLoading ? "…" : usageFailed ? "—" : fmtTokens(view.todaySum.tokens);
 
-    const glassOn = snap.glassEnabled !== false;
+    const barGlass = glassConfigFor(snap, "bar");
+    const glassOn = barGlass.enabled;
     // 底栏：今日消耗 token + 三个剩余限额段（5h / 本周 / 本月）；更细的用量在点击后的详情里。
     const chipChildren = [
       ...(glassOn ? [h("span", { key: "glass-aura", className: "tub-glass-aura", "aria-hidden": "true" })] : []),
@@ -2225,8 +2483,8 @@ function makeComponents(ctx, monitor) {
       }
     };
 
-    const glassClass = glassOn ? `tub-glass tub-glass-${normalizeGlassLevel(snap.glassLevel)}` : "";
-    const tint = glassTintPair(snap.glassColor);
+    const glassClass = glassOn ? `tub-glass tub-glass-${barGlass.level}` : "";
+    const tint = glassTintPair(barGlass.color);
     const openSettings = () => {
       setOpen(false);
       try {
