@@ -1,0 +1,22 @@
+{
+  "id": "jiucai-hezi",
+  "name": "韭菜盒子",
+  "version": "0.2.0",
+  "tier": "js",
+  "sdkVersion": ">=0.3.6",
+  "description": "状态栏实时显示大盘（默认上证指数，可在设置里配置指数 / 外盘 / 自选），点击弹出自选弹窗：同花顺风四列自选（名称/代码 · 最新 · 涨幅 · 涨跌，按列排序、左滑置顶 / 持仓 / 删除），支持 A 股 / 港股 / 美股 / 场内基金 / 场外基金 / 伦敦金等外盘，点行看分时 / 日K / 周K / 月K 与基金净值走势，附持仓盈亏与估值。；列表底部左右滑动可切换到分时走势视图：每行显示分时趋势迷你图 + 涨幅色块 + 最新价；自选支持长按拖动排序，设置页可调弹窗宽高。（非官方，数据仅供参考）",
+  "permissions": [
+    "ui:status-bar",
+    "ui:settings-section",
+    "ui:command",
+    "storage",
+    "theme",
+    "network:qt.gtimg.cn",
+    "network:smartbox.gtimg.cn",
+    "network:fundf10.eastmoney.com",
+    "network:web.ifzq.gtimg.cn",
+    "network:api.fund.eastmoney.com",
+    "network:hq.sinajs.cn",
+    "network:stock.finance.sina.com.cn"
+  ]
+}
