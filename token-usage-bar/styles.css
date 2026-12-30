@@ -1398,3 +1398,45 @@
   font-weight: 600;
 }
 
+/* ---- 设置页：GitHub 仓库地址 ---- */
+
+.tub-github-row {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.tub-root .tub-github-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--tub-line-strong);
+  border-radius: 8px;
+  background: var(--tub-bg-2);
+  color: var(--tub-accent);
+  font-family: var(--tub-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.tub-root .tub-github-link:hover {
+  border-color: var(--tub-accent);
+  background: var(--tub-accent-bg);
+  text-decoration: underline;
+}
+
+.tub-github-url {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tub-github-arrow {
+  flex: none;
+  font-size: 12px;
+}
+

@@ -6,7 +6,7 @@
 
 | 插件 | 版本 | 说明 |
 |---|---|---|
-| [token-usage-bar](./token-usage-bar/) | 1.12.0 | **macOS / Windows 通用**。底栏显示**今日消耗 token** 与 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细（排序在设置页切换，默认逆序）和限额卡片（供应商可在详情里勾选显示，选择会记住）；液态玻璃主题可在设置页开关、选择清透 / 标准，并自定义纯色或渐变颜色（渐变提供常用渐变预设），**底栏与详情可分别设置或同步设置**。 |
+| [token-usage-bar](./token-usage-bar/) | 1.13.0 | **macOS / Windows 通用**。底栏显示**今日消耗 token** 与 5h / 本周 / 本月**剩余**限额百分比（优先读 CC Switch 的 OpenCode Go 配额，否则回退 Claude / Codex 官方限额）；点击查看今日 / 本周 token 用量、近 7 天明细（排序在设置页切换，默认逆序）和限额卡片（供应商可在详情里勾选显示，选择会记住）；液态玻璃主题可在设置页开关、选择清透 / 标准，并自定义纯色或渐变颜色（渐变提供常用渐变预设），**底栏与详情可分别设置或同步设置**；设置页附 GitHub 仓库地址与更新步骤。 |
 
 ## 安装
 
@@ -19,6 +19,8 @@
 ```bash
 git clone https://github.com/jingluo625/cc-gui-plugins.git
 ```
+
+仓库网页：[https://github.com/jingluo625/cc-gui-plugins](https://github.com/jingluo625/cc-gui-plugins)；更新时在仓库目录执行 `git pull`，再重新「从本地目录安装」对应插件子目录。
 
 ## 目录约定
 

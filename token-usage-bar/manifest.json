@@ -1,7 +1,7 @@
 {
   "id": "token-usage-bar",
   "name": "Token 用量底栏",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "tier": "js",
   "description": "底栏显示今日 token 与 5h / 本周 / 本月剩余限额；设置页可开关液态玻璃、选清透 / 标准与颜色（含常用渐变预设），底栏和详情可分别或同步设置；点击查看明细。支持 macOS / Windows。",
   "sdkVersion": ">=0.3.25",

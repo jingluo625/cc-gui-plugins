@@ -60,6 +60,8 @@ const GLASS_GRADIENT_PRESETS = [
   { id: "mint", label: "薄荷", from: "#84fab0", to: "#8fd3f4" },
   { id: "neon", label: "霓虹", from: "#f093fb", to: "#f5576c" },
 ];
+/** 插件仓库地址：设置页展示，便于更新（git pull 后重新从本地目录安装）。 */
+const GITHUB_REPO_URL = "https://github.com/jingluo625/cc-gui-plugins";
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 /** 近 7 天列表排序：asc（正序，早→晚）| desc（逆序，晚→早）；ctx.storage 持久化。 */
 const DAYS_ORDER_KEY = "daysOrder:v1";
@@ -2459,6 +2461,37 @@ function makeComponents(ctx, monitor) {
                 opt.label,
               );
             }),
+          ),
+        ),
+      ),
+      h(
+        "section",
+        { className: "tub-set-card" },
+        h(
+          "div",
+          { className: "tub-set-row tub-github-row" },
+          h(
+            "div",
+            { className: "tub-set-info" },
+            h("div", { className: "tub-set-title tub-set-title-sm" }, "GitHub 仓库与更新"),
+            h(
+              "div",
+              { className: "tub-set-desc" },
+              "更新：在仓库目录执行 git pull，再回到 CC GUI「插件」对 token-usage-bar/ 重新「从本地目录安装」；点击右侧地址可打开仓库。",
+            ),
+          ),
+          h(
+            "a",
+            {
+              href: GITHUB_REPO_URL,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              className: "tub-github-link",
+              "aria-label": `GitHub 仓库：${GITHUB_REPO_URL}`,
+              title: GITHUB_REPO_URL,
+            },
+            h("span", { className: "tub-github-url" }, GITHUB_REPO_URL),
+            h("span", { className: "tub-github-arrow", "aria-hidden": "true" }, "↗"),
           ),
         ),
       ),
