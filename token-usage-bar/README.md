@@ -1,0 +1,73 @@
+# Token 用量底栏（token-usage-bar）
+
+CC GUI 底栏插件：底栏只显示 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与所有提供方的限额。
+
+## 安装
+
+1. 打开 CC GUI → 侧边栏「插件」→「从本地目录安装」。
+2. 选择本仓库里的 `token-usage-bar/` 子目录（里面直接有 `manifest.json`）。
+3. 安装后底栏左侧应出现紧凑的限额芯片，例如（CC Switch 当前提供方为 OpenCode Go 时）：
+   `5h 余 34% · 本周 余 64% · 本月 余 77%`
+4. 修改代码后再次「从本地目录安装」同一目录即可热重载；卸载在插件页操作。
+
+## 显示内容
+
+底栏芯片只显示三个**剩余**额度段（点击可在详情里看到全部内容）：
+
+| 段 | 含义 | 数据来源 |
+|---|---|---|
+| 5h 余 N% | 5 小时窗口剩余百分比（100 − 已用） | CC Switch → OpenCode Go `rolling`；否则官方限额 `five_hour` / `session` |
+| 本周 余 N% | 每周窗口剩余百分比 | CC Switch → OpenCode Go `weekly`；否则官方限额 `seven_day` / `weekly` |
+| 本月 余 N% | 每月窗口剩余百分比 | CC Switch → OpenCode Go `monthly`；否则官方限额里的 `kind: "other"`（按 28–31 天识别，如 Codex Free 的 `other:2592000`） |
+
+- 该来源没有某个窗口时对应段显示 `—`（加载中显示 `…`），悬停提示会写「暂无此窗口数据」或提供方状态。
+- 剩余 ≤ 30%（已用 ≥ 70%）变橙色，剩余 ≤ 10%（已用 ≥ 90%）变红色。
+- 底栏限额优先级：**CC Switch 当前启用的 OpenCode Go 配额（5h / 周 / 月）** → 没有时用宿主官方限额里的 Claude，其次 Codex。
+- 今日 / 本周 token 用量、近 7 天明细、所有提供方（OpenCode Go、Claude、Codex，含模型级每周窗口、额外用量）都在点击后的详情里；悬停也能看到今日 / 本周 token 与重置时间。
+
+### CC Switch / OpenCode Go 配额怎么取
+
+Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Codex 官方登录，拿不到第三方套餐的额度；插件改为从 CC Switch 取：
+
+1. `printenv HOME` 得到主目录；用 `sqlite3` 的 `readfile()` 读 `~/.cc-switch/live-state.json`，得到 Claude 当前代理路由 `apps.claude.proxy_route`（不是 `providers.is_current`，代理接管时两者可能不同）。
+2. 用只读 `sqlite3 -readonly -json ~/.cc-switch/cc-switch.db` 只查该路由对应的一行 Claude 提供方；若它不是 OpenCode Go（看 `meta.usage_script.codingPlanProvider` 或 `ANTHROPIC_BASE_URL`），就回退到宿主官方限额。
+3. 从该行取推理 Key，请求 `GET https://opencode.ai/inference/go/v1/usage`（`Authorization: Bearer …`），解析 `rolling` / `weekly` / `monthly` 三个窗口的 `percent` 和 `resetsAt`。`percent` 为 0 时上游 `resetsAt` 是占位值，按 CC Switch 同款逻辑丢弃。
+4. Key 只在内存里用于这一个请求的请求头，不落盘、不渲染、不写日志；`network:opencode.ai` 授权保证它只会发往 opencode.ai。
+
+为什么限额可能是 `—`：
+
+- **Claude 官方**：CC GUI 只读取 Claude Code 的官方 OAuth 登录（macOS 钥匙串 `Claude Code-credentials` 或 `~/.claude/.credentials.json`）。通过第三方中转 / CC Switch 使用时宿主返回 `signedOut`，详解里会给出说明。
+- **Codex**：宿主读取 `~/.codex/auth.json` 登录。Free 套餐目前只返回一个月限额窗口（30 天，`kind: "other"`），没有 5 小时 / 每周窗口，所以 `5h`、`本周` 为 `—` 而 `本月` 有数据（或由 OpenCode Go 配额顶替）。
+
+点击芯片弹出的详情：
+
+- **今日用量**：总 token、估算费用（按宿主价格表）、输入 / 输出 / 缓存读 / 缓存写拆分、请求数。
+- **限额卡片**：OpenCode Go（标注 CC Switch）与 Claude / Codex 官方限额的**剩余百分比**、进度条（填充剩余量，细刻度表示窗口已流逝时间占比）、重置时间与倒计时；下方小字同时列出已用百分比。附带计划名、数据获取时间、额外用量；只返回月限额的套餐会注明没有 5 小时 / 每周窗口。
+- **近 7 天**：每天一行，含 token 数、估算费用和柱状条。
+- **刷新**：右上角按钮重新读取本地日志、强制刷新官方限额并重查 CC Switch 配额；`Esc`、点击外部或再次点击芯片关闭弹层。
+
+## 自动刷新
+
+- 用量：每分钟重新查询；宿主扫描完成、轮次结束（`usage://done`，延迟 2s）会立即刷新；每 2 分钟调用一次 `usage.prices()` 保持宿主日志扫描器运行。
+- 限额（官方 + CC Switch）：每 5 分钟刷新一次（仅窗口可见时）；有轮次进展时至少间隔 1 分钟补刷；打开弹层时若超过 1 分钟未刷新也会补刷。
+- 窗口隐藏期间暂停轮询，回到前台时立即恢复并补一次刷新。
+
+## 权限
+
+| 权限 | 用途 |
+|---|---|
+| `ui:status-bar` | 在底栏注册芯片 |
+| `usage.read` | 读取宿主从本机 CLI 日志算出的 token 统计 |
+| `limits.read` | 读取 Claude / Codex 官方订阅限额（宿主向官方接口查询；插件拿不到凭据） |
+| `events` | 订阅 `usage://updated` / `usage://done`，轮次结束尽快更新 |
+| `exec:sqlite3` | 只读查询 `~/.cc-switch/cc-switch.db`，并用 `readfile()` 读 `~/.cc-switch/live-state.json` 以确定当前路由 |
+| `exec:printenv` | 读取 `HOME` 以定位 `~/.cc-switch` |
+| `network:opencode.ai` | 用当前提供方 Key 请求 OpenCode Go 用量接口（仅此主机） |
+
+未授权读取本机 CLI 登录信息时，用量与 CC Switch 配额仍会显示，官方限额部分给出授权说明与重试按钮；不会反复弹授权框。若 CC Switch 未安装或当前提供方不是 OpenCode Go，会在详情里说明并回退到官方限额。
+
+## 文件
+
+- `manifest.json`：插件清单
+- `main.js`：单文件 ESM，无 import / JSX，组件用 `ctx.react.createElement` 构建
+- `styles.css`：宿主按安装审查后自动挂载，使用宿主语义 token（自动适配深浅色）

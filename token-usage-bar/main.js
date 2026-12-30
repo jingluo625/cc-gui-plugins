@@ -1,0 +1,1682 @@
+/**
+ * Token 用量底栏 · CC GUI Tier-1 插件（单文件 ESM，无 import / JSX）
+ *
+ * 底栏（zone: "start"）常驻芯片：
+ *   今日 tokens · 本周 tokens · 5h 限额 % · 周限额 % · 月限额 %
+ * 点击弹出详情：今日拆分、限额进度与重置时间、近 7 天逐日用量。
+ *
+ * 数据来源：
+ *   - ctx.usage  ：宿主从本机各 CLI 会话日志算出的 token 统计（usage.read）
+ *   - ctx.limits ：Claude / Codex 官方订阅限额（limits.read）
+ *   - CC Switch ：当 Claude Code 经 CC Switch 代理走 OpenCode Go 时，读 CC Switch 的
+ *                  当前路由与提供方凭据（只读 sqlite3），调用 OpenCode Go 官方用量接口
+ *                  取 5 小时（rolling）/ 每周（weekly）/ 每月（monthly）三个额度窗口
+ *                  （exec:sqlite3、exec:printenv、network:opencode.ai）。
+ *                  凭据只用于该请求的 Authorization 头，不落盘、不展示、不写日志。
+ *   - ctx.events ：usage://updated / usage://done，轮次结束或用量变化时尽快刷新（events）
+ *
+ * 口径：
+ *   - 总 tokens = input + output + cacheRead + cacheWrite（reasoning 已含在 output 内）
+ *   - 今日 = 本地自然日；本周 = 本周一至今（本地时区）
+ *   - 限额百分比：宿主 usedPercent / OpenCode Go 端点 percent；进度条细刻度是窗口已流逝时间占比
+ */
+
+const POLL_USAGE_MS = 60_000;
+const POLL_LIMITS_MS = 5 * 60_000;
+const WAKE_MS = 120_000;
+const CHANGE_DEBOUNCE_MS = 300;
+const DONE_DEBOUNCE_MS = 2000;
+const POKE_MIN_MS = 60_000;
+const LIMITS_FRESH_MS = 5 * 60_000;
+const DAY_MS = 86_400_000;
+const CONSENT_PREFIX = "CredentialConsentRequired";
+const OPENCODE_USAGE_URL = "https://opencode.ai/inference/go/v1/usage";
+const PROVIDERS = ["claude", "codex"];
+const PROVIDER_LABEL = { claude: "Claude", codex: "Codex" };
+const STATUS_TEXT = {
+  signedOut: "未登录",
+  expired: "登录已过期",
+  rateLimited: "请求受限",
+  offline: "离线",
+  error: "获取失败",
+};
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+/* ------------------------------------------------------------------ */
+/* 日期与格式化（纯函数）                                                */
+/* ------------------------------------------------------------------ */
+
+const pad2 = (n) => String(n).padStart(2, "0");
+
+function dayKey(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/** 以本地中午为锚点，避开夏令时切换日的 23/25 小时问题。 */
+function parseDay(key) {
+  const parts = String(key).split("-").map(Number);
+  return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0, 0);
+}
+
+function addDays(key, delta) {
+  const d = parseDay(key);
+  d.setDate(d.getDate() + delta);
+  return dayKey(d);
+}
+
+/** 本周一（周一为一周起点）。 */
+function mondayOf(key) {
+  const d = parseDay(key);
+  return addDays(key, -((d.getDay() + 6) % 7));
+}
+
+function dayDiff(fromKey, toKey) {
+  return Math.round((parseDay(toKey).getTime() - parseDay(fromKey).getTime()) / DAY_MS);
+}
+
+function trim1(x) {
+  return String(Math.round(x * 10) / 10);
+}
+
+function fmtTokens(n) {
+  if (n == null || !Number.isFinite(n)) return "—";
+  const a = Math.abs(n);
+  if (a >= 1e9) return `${trim1(n / 1e9)}B`;
+  if (a >= 1e6) return `${trim1(n / 1e6)}M`;
+  if (a >= 1e3) return `${trim1(n / 1e3)}K`;
+  return String(Math.round(n));
+}
+
+function fmtUsd(n) {
+  if (n == null || !Number.isFinite(n)) return "—";
+  if (n > 0 && n < 0.01) return "<$0.01";
+  if (n >= 1000) return `$${Math.round(n).toLocaleString("en-US")}`;
+  return `$${n.toFixed(2)}`;
+}
+
+function fmtPct(n) {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return `${Math.round(Math.max(0, n))}%`;
+}
+
+/** 紧凑时长："3d 4h" / "2h 10m" / "45m"。 */
+function fmtShortDur(ms) {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  if (m >= 1440) {
+    const d = Math.floor(m / 1440);
+    const h = Math.floor((m % 1440) / 60);
+    return h ? `${d}d ${h}h` : `${d}d`;
+  }
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return r ? `${h}h ${r}m` : `${h}h`;
+  }
+  return `${m}m`;
+}
+
+/** 口语时长："3 天 4 小时" / "2 小时 10 分" / "45 分钟"。 */
+function fmtLongDur(ms) {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  if (m >= 1440) {
+    const d = Math.floor(m / 1440);
+    const h = Math.floor((m % 1440) / 60);
+    return h ? `${d} 天 ${h} 小时` : `${d} 天`;
+  }
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return r ? `${h} 小时 ${r} 分` : `${h} 小时`;
+  }
+  return `${m} 分钟`;
+}
+
+function fmtClock(ts) {
+  const d = new Date(ts);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** "今天 17:00" / "明天 09:00" / "12月6日 周日 09:00"。 */
+function fmtResetAt(ts, now) {
+  if (ts == null || !Number.isFinite(ts)) return "";
+  const nowKey = dayKey(new Date(now));
+  const tsKey = dayKey(new Date(ts));
+  const diff = dayDiff(nowKey, tsKey);
+  const hm = fmtClock(ts);
+  if (diff === 0) return `今天 ${hm}`;
+  if (diff === 1) return `明天 ${hm}`;
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS[d.getDay()]} ${hm}`;
+}
+
+function fmtDay(key, today) {
+  if (key === today) return "今天";
+  if (key === addDays(today, -1)) return "昨天";
+  const d = parseDay(key);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS[d.getDay()]}`;
+}
+
+function fmtDayLong(key) {
+  const d = parseDay(key);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS[d.getDay()]}`;
+}
+
+function fmtAgo(ms) {
+  if (ms == null || !Number.isFinite(ms)) return "";
+  if (ms < 30_000) return "刚刚";
+  if (ms < 3_600_000) return `${Math.max(1, Math.round(ms / 60_000))} 分钟前`;
+  if (ms < 86_400_000) return `${Math.round(ms / 3_600_000)} 小时前`;
+  return `${Math.round(ms / 86_400_000)} 天前`;
+}
+
+function errorMessage(error) {
+  if (error == null) return "未知错误";
+  if (typeof error === "string") return error;
+  if (typeof error.message === "string" && error.message) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return "未知错误";
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 用量聚合                                                              */
+/* ------------------------------------------------------------------ */
+
+/** 总 tokens = input + output + cacheRead + cacheWrite；reasoning 已在 output 内。 */
+function tokensOf(row) {
+  return (
+    (Number(row.input) || 0) +
+    (Number(row.output) || 0) +
+    (Number(row.cacheRead) || 0) +
+    (Number(row.cacheWrite) || 0)
+  );
+}
+
+function sumRows(rows) {
+  let tokens = 0;
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let cost = 0;
+  let requests = 0;
+  let hasCost = false;
+  const unknownModels = new Set();
+  for (const r of rows) {
+    if (!r) continue;
+    tokens += tokensOf(r);
+    input += Number(r.input) || 0;
+    output += Number(r.output) || 0;
+    cacheRead += Number(r.cacheRead) || 0;
+    cacheWrite += Number(r.cacheWrite) || 0;
+    requests += Number(r.requests) || 0;
+    if (r.cost == null) {
+      const t = tokensOf(r);
+      if (t > 0 && r.model) unknownModels.add(r.model);
+    } else {
+      cost += Number(r.cost) || 0;
+      hasCost = true;
+    }
+  }
+  return { tokens, input, output, cacheRead, cacheWrite, cost, requests, hasCost, unknownModels: [...unknownModels].sort() };
+}
+
+/** 由日桶 rows 推导今日、本周（周一至今）与近 7 天逐日汇总。 */
+function deriveUsage(rows, today) {
+  const weekStart = mondayOf(today);
+  const todayRows = [];
+  const weekRows = [];
+  const byDay = new Map();
+  for (const r of rows) {
+    if (!r) continue;
+    const day = String(r.bucket || "").slice(0, 10);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(r);
+    if (day === today) todayRows.push(r);
+    if (day >= weekStart && day <= today) weekRows.push(r);
+  }
+  const days = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const key = addDays(today, -i);
+    const sum = sumRows(byDay.get(key) || []);
+    days.push({ key, tokens: sum.tokens, cost: sum.cost, hasCost: sum.hasCost, requests: sum.requests });
+  }
+  return {
+    todaySum: sumRows(todayRows),
+    weekSum: sumRows(weekRows),
+    weekStart,
+    days,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 限额整理                                                              */
+/* ------------------------------------------------------------------ */
+
+function levelOf(pct) {
+  if (!Number.isFinite(pct)) return null;
+  if (pct >= 90) return "danger";
+  if (pct >= 70) return "warn";
+  return null;
+}
+
+function clampPercent(n) {
+  const value = Number(n);
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, value));
+}
+
+/** 剩余百分比：接口给的是已用百分比（0–100），剩余 = 100 − 已用。 */
+function remainingPercent(w) {
+  return clampPercent(100 - (Number(w && w.usedPercent) || 0));
+}
+
+function providerLabel(p) {
+  if (!p) return "";
+  if (p.displayName) return p.displayName;
+  return PROVIDER_LABEL[p.id] || p.id || "未知";
+}
+
+function providerStatusText(p) {
+  return STATUS_TEXT[p.status] || p.status || "";
+}
+
+function isStaleProvider(p) {
+  return p.status === "rateLimited" || p.status === "offline";
+}
+
+function loginHint(id) {
+  if (id === "codex") return "在终端运行 codex login 登录后再试。";
+  if (id === "claude") return "请重新登录 Claude Code（claude）后再试。";
+  return "在终端登录对应 CLI 后再试。";
+}
+
+/** 状态栏与弹层主卡片优先展示 Claude，其次 Codex，再次任意有窗口的提供方。 */
+function pickPrimary(providers) {
+  const usable = (providers || []).filter((p) => p && Array.isArray(p.windows) && p.windows.length > 0);
+  return usable.find((p) => p.id === "claude") || usable.find((p) => p.id === "codex") || usable[0] || null;
+}
+
+/* ------------------------------------------------------------------ */
+/* CC Switch（OpenCode Go）配额解析                                       */
+/* ------------------------------------------------------------------ */
+
+function parseJsonObject(text) {
+  if (text && typeof text === "object") return text;
+  try {
+    const value = JSON.parse(String(text || "{}"));
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function sqlString(value) {
+  return String(value).replace(/'/g, "''");
+}
+
+function parseIsoMs(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** CC Switch 的 Claude 提供方是否是 OpenCode Go（meta.usage_script 或 base_url 命中）。 */
+function isOpenCodeGoProvider(row) {
+  if (!row) return false;
+  const meta = parseJsonObject(row.meta);
+  const script = meta.usage_script && typeof meta.usage_script === "object" ? meta.usage_script : null;
+  if (script && script.codingPlanProvider === "opencode_go") return true;
+  const cfg = parseJsonObject(row.settings_config);
+  const env = cfg.env && typeof cfg.env === "object" ? cfg.env : {};
+  const base = String(env.ANTHROPIC_BASE_URL || env.OPENAI_BASE_URL || "");
+  if (!base) return false;
+  try {
+    const url = new URL(base);
+    return /(^|\.)opencode\.ai$/i.test(url.hostname) && /^\/(?:zen|inference)\/go(?:\/|$)/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** 只取当前提供方的推理 Key（OpenCode Go 端点只认 Authorization: Bearer）。 */
+function opencodeKeyFromProvider(row) {
+  const cfg = parseJsonObject(row && row.settings_config);
+  const env = cfg.env && typeof cfg.env === "object" ? cfg.env : {};
+  const auth = cfg.auth && typeof cfg.auth === "object" ? cfg.auth : {};
+  const candidates = [env.ANTHROPIC_API_KEY, env.ANTHROPIC_AUTH_TOKEN, env.OPENAI_API_KEY, auth.OPENAI_API_KEY, auth.api_key];
+  for (const value of candidates) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/**
+ * OpenCode Go 用量端点响应（CC Switch services/coding_plan.rs 同款解析）：
+ *   {"usage":{"rolling"|"weekly"|"monthly":{"status":"ok"|"rate-limited","percent":0-100,"resetsAt":ISO8601}}}
+ * 三个窗口分别对应 5 小时 / 每周 / 每月额度；percent 为 0 时上游 resetsAt 是占位值，丢弃。
+ */
+function parseOpenCodeUsage(body) {
+  const usage = body && typeof body === "object" ? body.usage : null;
+  if (!usage || typeof usage !== "object") return [];
+  const specs = [
+    { key: "rolling", id: "five_hour", kind: "session", windowSeconds: 5 * 3600 },
+    { key: "weekly", id: "weekly", kind: "weekly", windowSeconds: 7 * 86400 },
+    { key: "monthly", id: "monthly", kind: "other", windowSeconds: 30 * 86400 },
+  ];
+  const windows = [];
+  for (const spec of specs) {
+    const item = usage[spec.key];
+    if (!item || typeof item !== "object") continue;
+    const raw = item.percent;
+    const pct = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+    if (!Number.isFinite(pct)) continue;
+    const used = Math.max(0, Math.min(100, pct));
+    const resetsAt = used > 0 ? parseIsoMs(item.resetsAt) : null;
+    windows.push({
+      id: spec.id,
+      kind: spec.kind,
+      label: null,
+      usedPercent: used,
+      windowSeconds: spec.windowSeconds,
+      resetsAt,
+    });
+  }
+  return windows;
+}
+
+/**
+ * 从提供方窗口里挑出三个主窗口：
+ *   session  → 5 小时（five_hour / session）
+ *   weekly   → 每周（seven_day / weekly，优先非模型级）
+ *   monthly  → 其他长窗口（kind:"other"，如 Codex Free 的 other:2592000 月限额）
+ */
+function pickMainWindows(provider) {
+  const ws = provider && Array.isArray(provider.windows) ? provider.windows : [];
+  const session = ws.find((w) => w && (w.id === "five_hour" || w.id === "session" || w.kind === "session")) || null;
+  let weekly = ws.find((w) => w && w.id === "seven_day") || ws.find((w) => w && w.id === "weekly") || null;
+  if (!weekly) {
+    weekly = ws.find((w) => w && w.kind === "weekly" && !w.label && !String(w.id).startsWith("seven_day_") && !String(w.id).startsWith("scoped:")) || null;
+  }
+  if (!weekly) weekly = ws.find((w) => w && w.kind === "weekly") || null;
+  const used = new Set([session, weekly].filter(Boolean));
+  const monthly = ws.find((w) => w && !used.has(w) && (w.kind === "other" || String(w.id).startsWith("other:"))) || null;
+  return { session, weekly, monthly };
+}
+
+function windowRank(w) {
+  if (!w) return 9;
+  if (w.id === "five_hour" || w.id === "session" || w.kind === "session") return 0;
+  if (w.id === "seven_day" || w.id === "weekly") return 1;
+  if (w.kind === "weekly") return 2;
+  return 3;
+}
+
+function titleCase(s) {
+  return String(s).replace(/(^|[\s_-])([a-z])/g, (_, p, c) => `${p === "_" ? " " : p}${c.toUpperCase()}`);
+}
+
+/** 按窗口时长给出通用名称："月限额"（28–31 天）/ "日限额" / "N 天限额" / "N 小时限额"。 */
+function windowSpanLabel(seconds) {
+  const secs = Number(seconds);
+  if (!Number.isFinite(secs) || secs <= 0) return null;
+  const hours = secs / 3600;
+  if (hours >= 24 * 28 && hours <= 24 * 31) return "月限额";
+  if (Math.abs(hours - 24) < 1) return "日限额";
+  if (hours >= 24) return `${Math.max(1, Math.round(hours / 24))} 天限额`;
+  return `${Math.max(1, Math.round(hours))} 小时限额`;
+}
+
+function windowLabel(w) {
+  if (!w) return "";
+  const id = String(w.id || "");
+  if (id === "five_hour" || id === "session" || w.kind === "session") return "5 小时限额";
+  if (id === "seven_day" || id === "weekly") return "每周限额";
+  if (id.startsWith("seven_day_")) return `${w.label || titleCase(id.slice("seven_day_".length))} 每周`;
+  if (id.startsWith("scoped:")) return `${w.label || id.slice("scoped:".length)} 每周`;
+  if (w.kind === "weekly") return w.label ? `${w.label} 每周` : "每周限额";
+  if (w.label) return w.label;
+  const bySeconds = windowSpanLabel(w.windowSeconds);
+  if (bySeconds) return bySeconds;
+  // 宿主对未知时长会写成 other:<seconds> 或 other:<slot>；秒数还在 id 里时也能还原。
+  if (id.startsWith("other:")) {
+    const fromId = windowSpanLabel(Number(id.slice("other:".length)));
+    if (fromId) return fromId;
+  }
+  return id || "限额";
+}
+
+/** 底栏用的短标签："5h" / "周限额" / "月限额" / 其他窗口的窗口名。 */
+function chipWindowLabel(w) {
+  const label = windowLabel(w);
+  if (label === "5 小时限额") return "5h";
+  if (label === "每周限额") return "周限额";
+  return label || "限额";
+}
+
+/** 进度条刻度：窗口已经流逝的时间占比（0–100）；无法计算时为 null。 */
+function elapsedPercent(w, now) {
+  const seconds = Number(w && w.windowSeconds);
+  if (!seconds || seconds <= 0 || w.resetsAt == null) return null;
+  const share = 1 - (w.resetsAt - now) / (seconds * 1000);
+  return Math.max(0, Math.min(100, share * 100));
+}
+
+function resetText(w, now) {
+  if (w.resetsAt == null) return "重置时间未知";
+  const left = w.resetsAt - now;
+  if (left <= 0) return "即将重置";
+  return `重置于 ${fmtResetAt(w.resetsAt, now)} · ${fmtLongDur(left)}后`;
+}
+
+/** 悬浮提示里的一句话描述："剩余 77%（已用 23%），今天 17:00 重置（2h 10m 后）"。 */
+function describeWindow(w, now) {
+  const used = Number(w && w.usedPercent) || 0;
+  const parts = [`剩余 ${fmtPct(remainingPercent(w))}（已用 ${fmtPct(used)}）`];
+  if (w.resetsAt != null) {
+    const left = w.resetsAt - now;
+    parts.push(left > 0 ? `${fmtResetAt(w.resetsAt, now)} 重置（${fmtShortDur(left)} 后）` : "即将重置");
+  }
+  return parts.join("，");
+}
+
+/* ------------------------------------------------------------------ */
+/* 数据服务：activate 期间创建，组件只订阅快照                            */
+/* ------------------------------------------------------------------ */
+
+function createMonitor(ctx) {
+  const now = () => Date.now();
+  const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+  let state = {
+    today: dayKey(new Date(now())),
+    usage: { phase: "loading", rows: [], firstDay: null, scannedAt: null, scanning: false, error: null },
+    limits: { phase: "idle", providers: [], error: null, consentBlocked: false, fetching: false, refreshedAt: null },
+    ccswitch: { phase: "idle", quota: null, error: null, note: null, fetching: false, refreshedAt: null },
+    refreshing: false,
+  };
+  const listeners = new Set();
+  const disposers = [];
+  let disposed = false;
+  let started = false;
+
+  let usageSeq = 0;
+  let usageRefreshInFlight = null;
+  let limitsSeq = 0;
+  let limitsInFlight = null;
+  let consentBlocked = false;
+  let lastLimitsRefreshAt = 0;
+  let ccswitchSeq = 0;
+  let ccswitchInFlight = null;
+  let lastCcSwitchAt = 0;
+  let homeDir = null;
+
+  let changeTimer = null;
+  let doneTimer = null;
+  let pokeTimer = null;
+  let ccPokeTimer = null;
+  let usagePoll = null;
+  let limitsPoll = null;
+  let wakePoll = null;
+
+  function emit() {
+    for (const cb of [...listeners]) {
+      try {
+        cb();
+      } catch {
+        /* 单个订阅者失败不影响其它订阅者 */
+      }
+    }
+  }
+
+  function setState(patch) {
+    if (disposed) return;
+    state = { ...state, ...patch };
+    emit();
+  }
+
+  /* ---------- 用量 ---------- */
+
+  async function loadUsage() {
+    if (disposed) return;
+    const seq = ++usageSeq;
+    const today = dayKey(new Date(now()));
+    const from = addDays(today, -6);
+    try {
+      const res = await ctx.usage.query({ from, to: today, bucket: "day" });
+      if (disposed || seq !== usageSeq) return;
+      const rows = res && Array.isArray(res.rows) ? res.rows : [];
+      setState({
+        today,
+        usage: {
+          phase: "ready",
+          rows,
+          firstDay: res && res.firstDay ? res.firstDay : null,
+          scannedAt: res && Number.isFinite(res.scannedAt) ? res.scannedAt : null,
+          scanning: !!(res && res.scanning),
+          error: null,
+        },
+      });
+    } catch (error) {
+      if (disposed || seq !== usageSeq) return;
+      const prev = state.usage;
+      setState({
+        today,
+        usage: {
+          ...prev,
+          phase: prev.rows.length ? "ready" : "error",
+          error: errorMessage(error),
+        },
+      });
+    }
+  }
+
+  function refreshUsage() {
+    if (disposed) return Promise.resolve();
+    if (usageRefreshInFlight) return usageRefreshInFlight;
+    const run = (async () => {
+      try {
+        await ctx.usage.refresh();
+      } finally {
+        await loadUsage();
+      }
+    })();
+    usageRefreshInFlight = run.finally(() => {
+      usageRefreshInFlight = null;
+    });
+    return usageRefreshInFlight;
+  }
+
+  function retryUsage() {
+    return refreshUsage().catch(() => {});
+  }
+
+  /** 宿主在约 10 分钟无 usage 调用后停掉后台日志扫描；prices() 最轻，用来续命。 */
+  async function wake() {
+    if (disposed || isHidden()) return;
+    try {
+      await ctx.usage.prices();
+    } catch {
+      /* 续命失败不报错；loadUsage/refresh 会呈现真实错误 */
+    }
+  }
+
+  function scheduleUsageLoad(delay) {
+    if (changeTimer) clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => {
+      changeTimer = null;
+      void loadUsage();
+    }, delay);
+  }
+
+  /* ---------- 限额 ---------- */
+
+  async function fetchLimits(refresh, manual) {
+    if (disposed) return;
+    if (!manual && consentBlocked) return;
+    if (limitsInFlight) return limitsInFlight;
+    const seq = ++limitsSeq;
+    if (refresh) lastLimitsRefreshAt = now();
+    setState({
+      limits: {
+        ...state.limits,
+        fetching: true,
+        phase: state.limits.providers.length ? "ready" : "loading",
+        error: null,
+      },
+    });
+    const pending = (async () => {
+      try {
+        const res = await ctx.limits.get({ providers: PROVIDERS.slice(), refresh: !!refresh });
+        if (disposed || seq !== limitsSeq) return;
+        const providers = res && Array.isArray(res.providers) ? res.providers : [];
+        consentBlocked = false;
+        setState({
+          limits: {
+            phase: "ready",
+            providers,
+            error: null,
+            consentBlocked: false,
+            fetching: false,
+            refreshedAt: refresh ? now() : state.limits.refreshedAt,
+          },
+        });
+      } catch (error) {
+        if (disposed || seq !== limitsSeq) return;
+        const msg = errorMessage(error);
+        const blocked = msg.indexOf(CONSENT_PREFIX) === 0;
+        consentBlocked = blocked;
+        setState({
+          limits: {
+            ...state.limits,
+            phase: state.limits.providers.length || blocked ? "ready" : "error",
+            fetching: false,
+            error: msg,
+            consentBlocked: blocked,
+          },
+        });
+        throw error;
+      }
+    })();
+    const run = pending.finally(() => {
+      if (limitsInFlight === run) limitsInFlight = null;
+    });
+    limitsInFlight = run;
+    return run;
+  }
+
+  async function initLimits() {
+    if (disposed || state.limits.phase !== "idle") return;
+    try {
+      await fetchLimits(false, false);
+    } catch {
+      return;
+    }
+    if (disposed || consentBlocked) return;
+    const newest = state.limits.providers.reduce((m, p) => Math.max(m, Number(p && p.fetchedAt) || 0), 0);
+    if (now() - newest > LIMITS_FRESH_MS) {
+      fetchLimits(true, false).catch(() => {});
+    }
+  }
+
+  /** 轮次有进展时刷新限额，但至少间隔一分钟，避免一个长轮次打成一串厂商请求。 */
+  function pokeLimits() {
+    if (disposed || consentBlocked) return;
+    const wait = POKE_MIN_MS - (now() - lastLimitsRefreshAt);
+    if (wait <= 0) {
+      if (!isHidden()) fetchLimits(true, false).catch(() => {});
+      return;
+    }
+    if (pokeTimer) return;
+    pokeTimer = setTimeout(() => {
+      pokeTimer = null;
+      if (!isHidden()) fetchLimits(true, false).catch(() => {});
+    }, wait);
+  }
+
+  /* ---------- CC Switch（OpenCode Go）配额 ---------- */
+
+  async function runExec(bin, args, timeoutMs) {
+    const res = await ctx.bridge.invoke("plugin_exec_run", { bin, args, timeoutMs: timeoutMs || 10_000 });
+    return {
+      code: res && typeof res.code === "number" ? res.code : null,
+      stdout: res && typeof res.stdout === "string" ? res.stdout : "",
+      stderr: res && typeof res.stderr === "string" ? res.stderr : "",
+    };
+  }
+
+  async function getHomeDir() {
+    if (homeDir) return homeDir;
+    const res = await runExec("printenv", ["HOME"], 5000);
+    const first = String(res.stdout || "").trim().split(/\r?\n/)[0] || "";
+    if (res.code !== 0 || first.charAt(0) !== "/") {
+      throw new Error("无法确定用户主目录（printenv HOME 失败）");
+    }
+    homeDir = first;
+    return homeDir;
+  }
+
+  /** 读 ~/.cc-switch/live-state.json：Claude 正在走代理时返回其 proxy_route（提供方 id）。 */
+  async function readLiveRoute(home) {
+    try {
+      const path = `${home}/.cc-switch/live-state.json`;
+      const res = await runExec("sqlite3", [":memory:", `SELECT readfile('${sqlString(path)}')`], 5000);
+      if (res.code !== 0) return null;
+      const text = String(res.stdout || "").trim();
+      if (!text) return null;
+      const parsed = JSON.parse(text);
+      const claude = parsed && parsed.apps && parsed.apps.claude;
+      if (claude && claude.mode === "proxy" && typeof claude.proxy_route === "string" && claude.proxy_route) {
+        return claude.proxy_route;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 只读当前生效的 Claude 提供方一行（route 为空时退回 providers.is_current=1）。 */
+  async function readActiveClaudeProvider(home, route) {
+    const dbPath = `${home}/.cc-switch/cc-switch.db`;
+    const where = route ? `id = '${sqlString(route)}'` : "is_current = 1";
+    const sql = `SELECT id, app_type, name, settings_config, meta, is_current FROM providers WHERE app_type = 'claude' AND ${where} LIMIT 1`;
+    const res = await runExec("sqlite3", ["-readonly", "-json", dbPath, sql], 10_000);
+    if (res.code !== 0) {
+      const detail = String(res.stderr || "").trim();
+      if (/unable to open database file/i.test(detail)) {
+        throw new Error("未找到 CC Switch 数据库（~/.cc-switch/cc-switch.db）");
+      }
+      throw new Error(`读取 CC Switch 数据库失败${detail ? `：${detail}` : ""}`);
+    }
+    const text = String(res.stdout || "").trim();
+    if (!text) return null;
+    let rows;
+    try {
+      rows = JSON.parse(text);
+    } catch {
+      throw new Error("CC Switch 数据库输出无法解析");
+    }
+    return Array.isArray(rows) && rows.length ? rows[0] : null;
+  }
+
+  async function fetchOpenCodeQuota(key) {
+    let res;
+    try {
+      res = await ctx.bridge.invoke("plugin_http_request", {
+        method: "GET",
+        url: OPENCODE_USAGE_URL,
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
+      });
+    } catch (error) {
+      throw new Error(`请求 OpenCode Go 用量接口失败：${errorMessage(error)}`);
+    }
+    const status = Number(res && res.status) || 0;
+    const bodyText = res && typeof res.body === "string" ? res.body : "";
+    if (status === 401) throw new Error("OpenCode Go 凭据无效或已过期（HTTP 401）");
+    if (status === 403) throw new Error("API Key 有效，但账号没有 OpenCode Go 订阅（HTTP 403）");
+    if (status < 200 || status >= 300) throw new Error(`OpenCode Go 用量接口返回 HTTP ${status || "?"}`);
+    let body;
+    try {
+      body = JSON.parse(bodyText);
+    } catch {
+      throw new Error("OpenCode Go 用量接口返回了无法解析的内容");
+    }
+    const windows = parseOpenCodeUsage(body);
+    if (!windows.length) throw new Error("OpenCode Go 用量接口返回格式无法识别");
+    return windows;
+  }
+
+  async function fetchCcSwitch() {
+    if (disposed) return;
+    if (ccswitchInFlight) return ccswitchInFlight;
+    const seq = ++ccswitchSeq;
+    lastCcSwitchAt = now();
+    setState({
+      ccswitch: {
+        ...state.ccswitch,
+        fetching: true,
+        phase: state.ccswitch.quota ? "ready" : "loading",
+        error: null,
+      },
+    });
+    const pending = (async () => {
+      try {
+        const home = await getHomeDir();
+        const route = await readLiveRoute(home);
+        let row = await readActiveClaudeProvider(home, route);
+        if (!row && route) row = await readActiveClaudeProvider(home, null);
+        if (disposed || seq !== ccswitchSeq) return;
+        if (!row) {
+          setState({
+            ccswitch: {
+              phase: "ready",
+              quota: null,
+              error: null,
+              note: "CC Switch 中找不到当前启用的 Claude 提供方",
+              fetching: false,
+              refreshedAt: null,
+            },
+          });
+          return;
+        }
+        const name = row.name || "当前提供方";
+        if (!isOpenCodeGoProvider(row)) {
+          setState({
+            ccswitch: {
+              phase: "ready",
+              quota: null,
+              error: null,
+              note: `CC Switch 当前提供方「${name}」没有可用的配额接口（目前支持 OpenCode Go）`,
+              fetching: false,
+              refreshedAt: null,
+            },
+          });
+          return;
+        }
+        const key = opencodeKeyFromProvider(row);
+        if (!key) throw new Error(`CC Switch 的「${name}」提供方缺少 API Key`);
+        const windows = await fetchOpenCodeQuota(key);
+        if (disposed || seq !== ccswitchSeq) return;
+        setState({
+          ccswitch: {
+            phase: "ready",
+            quota: {
+              id: `ccswitch:${row.id}`,
+              displayName: name,
+              source: "ccswitch",
+              badge: "CC Switch",
+              status: "ok",
+              plan: null,
+              windows,
+              extra: null,
+              fetchedAt: now(),
+              error: null,
+              host: "opencode.ai",
+              providerId: row.id,
+            },
+            error: null,
+            note: null,
+            fetching: false,
+            refreshedAt: now(),
+          },
+        });
+      } catch (error) {
+        if (disposed || seq !== ccswitchSeq) return;
+        const msg = errorMessage(error);
+        setState({
+          ccswitch: {
+            ...state.ccswitch,
+            phase: state.ccswitch.quota ? "ready" : "error",
+            fetching: false,
+            error: msg,
+            note: null,
+          },
+        });
+        throw error;
+      }
+    })();
+    const run = pending.finally(() => {
+      if (ccswitchInFlight === run) ccswitchInFlight = null;
+    });
+    ccswitchInFlight = run;
+    return run;
+  }
+
+  /** 与限额共用同一条节流：轮次有进展时最多每分钟查一次 CC Switch 配额。 */
+  function pokeCcSwitch() {
+    if (disposed) return;
+    const wait = POKE_MIN_MS - (now() - lastCcSwitchAt);
+    if (wait <= 0) {
+      if (!isHidden()) fetchCcSwitch().catch(() => {});
+      return;
+    }
+    if (ccPokeTimer) return;
+    ccPokeTimer = setTimeout(() => {
+      ccPokeTimer = null;
+      if (!disposed && !isHidden()) fetchCcSwitch().catch(() => {});
+    }, wait);
+  }
+
+  /* ---------- 手动刷新 ---------- */
+
+  async function refreshAll() {
+    if (disposed || state.refreshing) return;
+    setState({ refreshing: true });
+    const results = await Promise.allSettled([refreshUsage(), fetchLimits(true, true), fetchCcSwitch()]);
+    if (disposed) return;
+    setState({ refreshing: false });
+    const failed = results.find((r) => r && r.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+
+  function retryLimits() {
+    return fetchLimits(true, true).catch(() => {});
+  }
+
+  function onPopoverOpen() {
+    if (disposed) return;
+    void loadUsage();
+    if (now() - lastCcSwitchAt >= POKE_MIN_MS) fetchCcSwitch().catch(() => {});
+    if (consentBlocked) return;
+    const stale = now() - lastLimitsRefreshAt >= POKE_MIN_MS;
+    fetchLimits(stale, false).catch(() => {});
+  }
+
+  /* ---------- 生命周期 ---------- */
+
+  function onVisible() {
+    if (disposed || isHidden()) return;
+    void loadUsage();
+    void wake();
+    if (now() - lastCcSwitchAt >= POKE_MIN_MS) fetchCcSwitch().catch(() => {});
+    if (consentBlocked) return;
+    const stale = now() - lastLimitsRefreshAt >= LIMITS_FRESH_MS;
+    fetchLimits(stale, false).catch(() => {});
+  }
+
+  function start() {
+    if (started || disposed) return;
+    started = true;
+
+    // 订阅在 activate 内同步注册（宿主权限门禁与清理都按注册顺序处理）。
+    disposers.push(
+      ctx.usage.onChange(() => {
+        if (disposed) return;
+        scheduleUsageLoad(CHANGE_DEBOUNCE_MS);
+      }),
+    );
+    disposers.push(
+      ctx.usage.onScanProgress((p) => {
+        if (disposed) return;
+        if (p && p.finished) scheduleUsageLoad(CHANGE_DEBOUNCE_MS);
+      }),
+    );
+    disposers.push(
+      ctx.events.on("usage://updated", () => {
+        if (disposed) return;
+        pokeLimits();
+        pokeCcSwitch();
+      }),
+    );
+    disposers.push(
+      ctx.events.on("usage://done", () => {
+        if (disposed) return;
+        pokeLimits();
+        pokeCcSwitch();
+        if (doneTimer) clearTimeout(doneTimer);
+        doneTimer = setTimeout(() => {
+          doneTimer = null;
+          if (!disposed) refreshUsage().catch(() => {});
+        }, DONE_DEBOUNCE_MS);
+      }),
+    );
+
+    usagePoll = setInterval(() => {
+      if (!isHidden()) void loadUsage();
+    }, POLL_USAGE_MS);
+    limitsPoll = setInterval(() => {
+      if (isHidden()) return;
+      fetchLimits(true, false).catch(() => {});
+      fetchCcSwitch().catch(() => {});
+    }, POLL_LIMITS_MS);
+    wakePoll = setInterval(() => {
+      void wake();
+    }, WAKE_MS);
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisible);
+    }
+
+    void loadUsage();
+    void wake();
+    void initLimits();
+    void fetchCcSwitch().catch(() => {});
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    usageSeq += 1;
+    limitsSeq += 1;
+    ccswitchSeq += 1;
+    for (const t of [changeTimer, doneTimer, pokeTimer, ccPokeTimer]) if (t) clearTimeout(t);
+    for (const t of [usagePoll, limitsPoll, wakePoll]) if (t) clearInterval(t);
+    changeTimer = doneTimer = pokeTimer = ccPokeTimer = null;
+    usagePoll = limitsPoll = wakePoll = null;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+    for (const d of disposers.splice(0).reverse()) {
+      try {
+        if (typeof d === "function") d();
+      } catch {
+        /* 清理阶段吞掉单个 disposer 的错误 */
+      }
+    }
+    listeners.clear();
+  }
+
+  return {
+    getState: () => state,
+    subscribe(cb) {
+      listeners.add(cb);
+      return () => {
+        listeners.delete(cb);
+      };
+    },
+    start,
+    dispose,
+    refreshAll,
+    retryUsage,
+    retryLimits,
+    onPopoverOpen,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 组件（全部通过 ctx.react.createElement 构建，无 JSX）                    */
+/* ------------------------------------------------------------------ */
+
+function makeComponents(ctx, monitor) {
+  const { createElement: h, useState, useEffect, useRef } = ctx.react;
+  const useIsoLayoutEffect = ctx.react.useLayoutEffect || ctx.react.useEffect;
+
+  function GaugeIcon(props) {
+    const size = (props && props.size) || 14;
+    return h(
+      "svg",
+      {
+        className: (props && props.className) || undefined,
+        width: size,
+        height: size,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 2,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+      },
+      h("path", { key: "needle", d: "m12 14 4-4" }),
+      h("path", { key: "arc", d: "M3.34 19a10 10 0 1 1 17.32 0" }),
+    );
+  }
+
+  function Bar(props) {
+    const pct = Math.max(0, Math.min(100, Number(props.pct) || 0));
+    const tick = props.tick == null ? null : Math.max(0, Math.min(100, Number(props.tick)));
+    const level = props.level !== undefined ? props.level : levelOf(Number(props.pct));
+    return h(
+      "div",
+      { className: "tub-bar" + (level ? ` is-${level}` : ""), "aria-hidden": "true" },
+      h("div", { className: "tub-bar-fill", style: { width: `${pct}%` } }),
+      tick == null ? null : h("span", { className: "tub-bar-tick", style: { left: `${tick}%` } }),
+    );
+  }
+
+  function LimitRow(props) {
+    const w = props.w;
+    const nowMs = props.nowMs;
+    const used = Number(w.usedPercent) || 0;
+    const remaining = remainingPercent(w);
+    const level = levelOf(used);
+    return h(
+      "div",
+      { className: "tub-limit" },
+      h(
+        "div",
+        { className: "tub-limit-head" },
+        h("span", { className: "tub-limit-name" }, windowLabel(w)),
+        h("span", { className: "tub-limit-pct" + (level ? ` is-${level}` : ""), title: `已用 ${fmtPct(used)}` }, `剩余 ${fmtPct(remaining)}`),
+      ),
+      h(Bar, { pct: remaining, tick: elapsedPercent(w, nowMs), level }),
+      h("div", { className: "tub-limit-sub" }, `已用 ${fmtPct(used)} · ${resetText(w, nowMs)}`),
+    );
+  }
+
+  function ProviderCard(props) {
+    const p = props.p;
+    const nowMs = props.nowMs;
+    const windows = (Array.isArray(p.windows) ? p.windows : []).slice().sort((a, b) => windowRank(a) - windowRank(b));
+    const stale = isStaleProvider(p);
+    const statusText = p.status && p.status !== "ok" ? providerStatusText(p) : null;
+    const extra = p.extra && Number(p.extra.limitUsd) > 0 ? p.extra : null;
+    const extraPct = extra ? (Number(extra.usedUsd) / Number(extra.limitUsd)) * 100 : 0;
+
+    const head = h(
+      "div",
+      { className: "tub-provider-head" },
+      h("span", { className: "tub-provider-name" }, providerLabel(p)),
+      p.badge ? h("span", { className: "tub-badge" }, p.badge) : null,
+      p.plan ? h("span", { className: "tub-badge" }, p.plan) : null,
+      statusText
+        ? h("span", { className: "tub-badge" + (windows.length ? " is-stale" : "") }, windows.length ? `${statusText} · 上次数据` : statusText)
+        : null,
+      p.fetchedAt
+        ? h("span", { className: "tub-badge is-fetched" }, `更新于 ${fmtAgo(nowMs - p.fetchedAt)}`)
+        : null,
+    );
+
+    let body = null;
+    if (windows.length > 0) {
+      body = h(
+        "div",
+        null,
+        windows.map((w, i) => h(LimitRow, { key: `${p.id}-${w.id || i}`, w, nowMs })),
+      );
+    } else {
+      let text = "暂无限额窗口数据。";
+      if (p.status === "signedOut") {
+        text =
+          p.id === "claude"
+            ? "未检测到 Claude 官方订阅登录，读不到 5 小时 / 每周限额。CC GUI 只读取 Claude Code 的 OAuth 登录（Keychain 或 ~/.claude/.credentials.json）；通过第三方中转使用时没有这项数据。"
+            : `未检测到 ${providerLabel(p)} 登录，无法读取限额。${loginHint(p.id)}`;
+      } else if (p.status === "expired") text = `登录已过期，无法读取限额。${loginHint(p.id)}`;
+      else if (p.status === "rateLimited") {
+        text = p.retryAt ? `请求受限，将于 ${fmtResetAt(p.retryAt, nowMs)} 后自动重试。` : "请求受限，稍后会自动重试。";
+      } else if (p.status === "offline") text = "当前离线，联网后会自动重试。";
+      else if (p.status === "error") text = `获取限额失败${p.error ? `：${p.error}` : "。"}`;
+      else if (p.error) text = p.error;
+      body = h("div", { className: "tub-provider-note" }, text);
+    }
+
+    const mainWindows = pickMainWindows(p);
+    const onlyLongWindow = windows.length > 0 && !mainWindows.session && !mainWindows.weekly;
+
+    return h(
+      "div",
+      { className: "tub-provider" },
+      head,
+      body,
+      p.source === "ccswitch"
+        ? h(
+            "div",
+            { className: "tub-provider-note" },
+            "来自 CC Switch 当前启用的 Claude 提供方；百分比为 OpenCode Go 套餐 5 小时 / 每周 / 每月额度的剩余比例。",
+          )
+        : null,
+      onlyLongWindow
+        ? h("div", { className: "tub-provider-note" }, "当前套餐只返回了月限额窗口，没有 5 小时 / 每周窗口。")
+        : null,
+      stale && windows.length > 0
+        ? h(
+            "div",
+            { className: "tub-provider-note" },
+            p.status === "rateLimited"
+              ? p.retryAt
+                ? `显示的是上次成功获取的数据；请求受限，将于 ${fmtResetAt(p.retryAt, nowMs)} 后自动重试。`
+                : "显示的是上次成功获取的数据；请求受限，稍后会自动重试。"
+              : "显示的是上次成功获取的数据；当前离线。",
+          )
+        : null,
+      p.error && windows.length > 0 && !stale ? h("div", { className: "tub-provider-note tub-note-err" }, p.error) : null,
+      extra
+        ? h(
+            "div",
+            { className: "tub-extra" },
+            h("span", null, "额外用量"),
+            h("b", null, `${fmtUsd(Number(extra.usedUsd) || 0)} / ${fmtUsd(Number(extra.limitUsd) || 0)}`),
+            h("div", { className: "tub-extra-bar" }, h(Bar, { pct: extraPct, tick: null })),
+          )
+        : null,
+    );
+  }
+
+  function TodayCard(props) {
+    const sum = props.sum;
+    const today = props.today;
+    const usage = props.usage;
+    const onRetry = props.onRetry;
+    const hasRows = usage.rows.length > 0;
+    let body = null;
+    if (usage.phase === "loading" && !hasRows) {
+      body = h("div", { className: "tub-empty" }, "正在读取本机用量…");
+    } else if (usage.phase === "error" && !hasRows) {
+      body = h(
+        "div",
+        { className: "tub-empty" },
+        h("div", { className: "tub-note-err" }, `用量读取失败：${usage.error || "未知错误"}`),
+        h("button", { type: "button", className: "tub-btn tub-btn-sm", onClick: onRetry }, "重试"),
+      );
+    } else {
+      const foot = [`${sum.requests} 次请求`];
+      if (sum.unknownModels.length > 0) foot.push(`${sum.unknownModels.length} 个模型无价格，费用未计入`);
+      body = h(
+        "div",
+        null,
+        h(
+          "div",
+          { className: "tub-today" },
+          h("b", { className: "tub-today-num" }, fmtTokens(sum.tokens)),
+          h("span", { className: "tub-today-unit" }, "tokens"),
+          sum.hasCost ? h("span", { className: "tub-today-cost" }, `≈ ${fmtUsd(sum.cost)}`) : null,
+        ),
+        h(
+          "div",
+          { className: "tub-split" },
+          [["输入", sum.input], ["输出", sum.output], ["缓存读", sum.cacheRead], ["缓存写", sum.cacheWrite]].map(([label, value]) =>
+            h(
+              "div",
+              { key: label, className: "tub-split-item" },
+              h("span", null, label),
+              h("b", null, fmtTokens(value)),
+            ),
+          ),
+        ),
+        h("div", { className: "tub-card-foot" }, foot.join(" · ")),
+      );
+    }
+    return h(
+      "div",
+      { className: "tub-card" },
+      h(
+        "div",
+        { className: "tub-card-head" },
+        h("span", { className: "tub-card-title" }, "今日用量"),
+        h("span", { className: "tub-card-date" }, fmtDayLong(today)),
+      ),
+      body,
+      usage.error && hasRows
+        ? h("div", { className: "tub-note tub-note-err tub-mt" }, `用量刷新失败：${usage.error}`)
+        : null,
+    );
+  }
+
+  function DaysCard(props) {
+    const days = props.days;
+    const today = props.today;
+    const weekSum = props.weekSum;
+    const max = Math.max(1, ...days.map((d) => d.tokens));
+    return h(
+      "div",
+      { className: "tub-card" },
+      h(
+        "div",
+        { className: "tub-card-head" },
+        h("span", { className: "tub-card-title" }, "近 7 天"),
+        h("span", { className: "tub-card-date" }, `本周（周一至今）${fmtTokens(weekSum.tokens)} tok`),
+      ),
+      h(
+        "div",
+        { className: "tub-days" },
+        days.map((d) => {
+          const width = d.tokens > 0 ? Math.max(2, (d.tokens / max) * 100) : 0;
+          return h(
+            "div",
+            { key: d.key, className: "tub-day" + (d.key === today ? " is-today" : "") },
+            h("span", { className: "tub-day-lbl" }, fmtDay(d.key, today)),
+            h("div", { className: "tub-day-bar" }, h("div", { className: "tub-day-fill", style: { width: `${width}%` } })),
+            h("span", { className: "tub-day-num" }, fmtTokens(d.tokens)),
+            h("span", { className: "tub-day-cost" }, d.hasCost && d.cost > 0 ? fmtUsd(d.cost) : ""),
+          );
+        }),
+      ),
+    );
+  }
+
+  function computePopoverPos(anchor) {
+    if (!anchor || typeof window === "undefined") return null;
+    const r = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const width = Math.max(240, Math.min(430, vw - 16));
+    const left = Math.min(Math.max(8, r.left - 4), Math.max(8, vw - width - 8));
+    return {
+      left,
+      bottom: Math.max(8, vh - r.top + 6),
+      width,
+      maxHeight: Math.max(180, r.top - 14),
+    };
+  }
+
+  function Popover(props) {
+    const anchorRef = props.anchorRef;
+    const onClose = props.onClose;
+    const state = props.state;
+    const view = props.view;
+    const nowMs = props.nowMs;
+    const popRef = useRef(null);
+    const [pos, setPos] = useState(() => computePopoverPos(anchorRef.current));
+
+    useIsoLayoutEffect(() => {
+      const update = () => setPos(computePopoverPos(anchorRef.current));
+      update();
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }, [anchorRef]);
+
+    useEffect(() => {
+      const node = popRef.current;
+      if (node && typeof node.focus === "function") {
+        try {
+          node.focus({ preventScroll: true });
+        } catch {
+          node.focus();
+        }
+      }
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose(true);
+        }
+      };
+      const onPointer = (e) => {
+        const target = e.target;
+        if (popRef.current && target && popRef.current.contains(target)) return;
+        if (anchorRef.current && target && anchorRef.current.contains(target)) return;
+        onClose(false);
+      };
+      document.addEventListener("keydown", onKey);
+      document.addEventListener("pointerdown", onPointer, true);
+      return () => {
+        document.removeEventListener("keydown", onKey);
+        document.removeEventListener("pointerdown", onPointer, true);
+      };
+    }, []);
+
+    const usage = state.usage;
+    const limits = state.limits;
+    const cc = state.ccswitch || { phase: "idle", quota: null, error: null, note: null, fetching: false };
+    const providers = (limits.providers || []).slice().sort((a, b) => {
+      const ai = PROVIDERS.indexOf(a.id);
+      const bi = PROVIDERS.indexOf(b.id);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
+
+    const ccQuota = cc.quota && Array.isArray(cc.quota.windows) && cc.quota.windows.length ? cc.quota : null;
+    const blocks = [];
+
+    if (ccQuota) {
+      blocks.push(h(ProviderCard, { key: "ccswitch", p: ccQuota, nowMs }));
+      if (cc.error) {
+        blocks.push(
+          h("div", { key: "cc-err", className: "tub-note tub-note-err" }, `CC Switch 配额刷新失败：${cc.error}（显示的是上次数据）`),
+        );
+      }
+    } else if (cc.error) {
+      blocks.push(
+        h(
+          "div",
+          { key: "cc-err", className: "tub-alert" },
+          h("div", null, `CC Switch 配额读取失败：${cc.error}`),
+          h("div", { className: "tub-alert-sub" }, "确认 CC Switch 已安装，且当前 Claude 提供方为 OpenCode Go；右上角「刷新」可重试。"),
+        ),
+      );
+    } else if (cc.note) {
+      blocks.push(h("div", { key: "cc-note", className: "tub-note" }, cc.note));
+    }
+
+    if (limits.consentBlocked) {
+      blocks.push(
+        h(
+          "div",
+          { key: "consent", className: "tub-alert" },
+          h("div", null, "尚未授权读取本机 CLI 登录信息，所以看不到 Claude / Codex 官方限额。用量统计不受影响。"),
+          h("div", { className: "tub-alert-sub" }, "点击重试会再次弹出授权确认；拒绝后需在 CC GUI 的插件详情页重新允许。"),
+          h(
+            "button",
+            { type: "button", className: "tub-btn tub-btn-sm", disabled: limits.fetching, onClick: props.onRetryLimits },
+            limits.fetching ? "等待授权…" : "重试",
+          ),
+        ),
+      );
+    } else if (providers.length > 0) {
+      for (const p of providers) blocks.push(h(ProviderCard, { key: p.id, p, nowMs }));
+      if (limits.error) {
+        blocks.push(
+          h("div", { key: "host-err", className: "tub-note tub-note-err" }, `官方限额刷新失败：${limits.error}（显示的是上次数据）`),
+        );
+      }
+    } else if (limits.phase === "idle" || limits.phase === "loading") {
+      if (!ccQuota && !cc.error && !cc.note) {
+        blocks.push(h("div", { key: "host-loading", className: "tub-empty" }, "正在读取限额…"));
+      }
+    } else if (limits.error) {
+      blocks.push(
+        h(
+          "div",
+          { key: "host-err", className: "tub-alert" },
+          h("div", null, `官方限额读取失败：${limits.error}`),
+          h("div", { className: "tub-alert-sub" }, "可能是网络问题，稍后会自动重试；也可以点右上角「刷新」立即重试。"),
+          h(
+            "button",
+            { type: "button", className: "tub-btn tub-btn-sm", disabled: limits.fetching, onClick: props.onRetryLimits },
+            limits.fetching ? "重试中…" : "重试",
+          ),
+        ),
+      );
+    }
+
+    const cardCount = (ccQuota ? 1 : 0) + (limits.consentBlocked ? 0 : providers.length);
+    if (cardCount > 1 || ccQuota) {
+      blocks.push(
+        h(
+          "div",
+          { key: "priority-note", className: "tub-note" },
+          "底栏百分比优先显示 CC Switch 配额（如 OpenCode Go），没有时显示 Claude / Codex 官方限额；全部提供方在这里列出。",
+        ),
+      );
+    }
+
+    const limitsBody = blocks.length
+      ? h("div", { className: "tub-providers" }, blocks)
+      : h("div", { className: "tub-empty" }, "暂无可读取的限额数据。");
+
+    const footLeft = usage.scannedAt
+      ? `用量来自本机 CLI 日志，不上传 · 扫描于 ${fmtAgo(nowMs - usage.scannedAt)}`
+      : "用量来自本机 CLI 日志，不上传";
+
+    return h(
+      "div",
+      {
+        ref: popRef,
+        className: "tub-root tub-pop",
+        role: "dialog",
+        "aria-label": "Token 用量详情",
+        tabIndex: -1,
+        style: pos
+          ? { left: `${pos.left}px`, bottom: `${pos.bottom}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px` }
+          : { visibility: "hidden" },
+      },
+      h(
+        "header",
+        { className: "tub-pop-head" },
+        h(GaugeIcon, { size: 18, className: "tub-pop-head-icon" }),
+        h(
+          "div",
+          { className: "tub-pop-heads" },
+          h("div", { className: "tub-pop-title" }, "Token 用量与限额"),
+          h(
+            "div",
+            { className: "tub-pop-sub" },
+            usage.scanning
+              ? "正在扫描本机日志…"
+              : usage.phase === "loading" && !usage.rows.length
+                ? "正在读取本机用量…"
+                : `今日 ${fmtTokens(view.todaySum.tokens)} · 本周 ${fmtTokens(view.weekSum.tokens)} tokens`,
+          ),
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "tub-btn",
+            disabled: state.refreshing,
+            title: "重新读取用量并刷新限额",
+            onClick: props.onRefresh,
+          },
+          state.refreshing ? "刷新中…" : "刷新",
+        ),
+      ),
+      h(
+        "div",
+        { className: "tub-pop-body" },
+        h(TodayCard, { sum: view.todaySum, today: view.today, usage, onRetry: props.onRetryUsage }),
+        limitsBody,
+        h(DaysCard, { days: view.days, today: view.today, weekSum: view.weekSum }),
+      ),
+      h("footer", { className: "tub-foot" }, h("span", null, footLeft)),
+    );
+  }
+
+  function limitNoteFor(limits, primary) {
+    if (primary) return "";
+    if (limits.consentBlocked) return "（未授权）";
+    if (limits.phase === "loading" || (limits.fetching && !limits.providers.length)) return "（读取中）";
+    if (limits.error) return "（读取失败）";
+    return "（暂无数据）";
+  }
+
+  function buildChipTitle(view, state, nowMs) {
+    const lines = ["Token 用量与限额"];
+    const t = view.todaySum;
+    if (state.usage.phase === "loading" && !state.usage.rows.length) {
+      lines.push("今日：正在读取本机用量…");
+    } else if (state.usage.phase === "error" && !state.usage.rows.length) {
+      lines.push(`今日：读取失败（${state.usage.error || "未知错误"}）`);
+    } else {
+      const bits = [`${fmtTokens(t.tokens)} tokens`];
+      if (t.requests > 0) bits.push(`${t.requests} 次请求`);
+      if (t.hasCost) bits.push(`约 ${fmtUsd(t.cost)}`);
+      lines.push(`今日：${bits.join("，")}`);
+    }
+    lines.push(`本周（周一至今）：${fmtTokens(view.weekSum.tokens)} tokens`);
+
+    const limits = state.limits;
+    const primary = view.primary;
+    const pn = primary ? providerLabel(primary) : "";
+    const slotLine = (name, w) => {
+      if (w) return `${name}${pn ? `（${pn}）` : ""}：${describeWindow(w, nowMs)}`;
+      if (primary) {
+        const st = primary.status && primary.status !== "ok" ? providerStatusText(primary) : "";
+        return `${name}（${pn}）：${st || "暂无此窗口数据"}`;
+      }
+      return `${name}${limitNoteFor(limits, null)}`;
+    };
+    lines.push(slotLine("5 小时限额", view.session));
+    lines.push(slotLine("每周限额", view.weekly));
+    lines.push(slotLine("月限额", view.monthly));
+
+    // 其余提供方没被底栏选中，但在提示里说明它们的状态。
+    for (const p of limits.providers || []) {
+      if (!p || p === primary) continue;
+      const name = providerLabel(p);
+      const windows = Array.isArray(p.windows) ? p.windows : [];
+      if (windows.length) {
+        const suffix = p.status && p.status !== "ok" ? `（${providerStatusText(p)}，上次数据）` : "";
+        lines.push(`${name}：${windows.map((w) => `${chipWindowLabel(w)}剩余 ${fmtPct(remainingPercent(w))}`).join(" · ")}${suffix}`);
+      } else if (p.status && p.status !== "ok") {
+        lines.push(`${name}：${providerStatusText(p)}`);
+      } else {
+        lines.push(`${name}：暂无限额窗口数据`);
+      }
+    }
+
+    const cc = state.ccswitch || {};
+    const ccQuota = cc.quota && Array.isArray(cc.quota.windows) && cc.quota.windows.length ? cc.quota : null;
+    if (!ccQuota && cc.error) lines.push(`CC Switch 配额：${cc.error}`);
+    else if (!ccQuota && cc.note) lines.push(`CC Switch：${cc.note}`);
+    else if (ccQuota && cc.error) lines.push(`CC Switch 配额刷新失败：${cc.error}`);
+
+    if (state.usage.error && state.usage.rows.length) lines.push(`用量刷新失败：${state.usage.error}`);
+    if (state.limits.error && !state.limits.consentBlocked && state.limits.providers.length) {
+      lines.push(`官方限额刷新失败：${state.limits.error}`);
+    }
+    lines.push("点击查看详情");
+    return lines.join("\n");
+  }
+
+  function StatusBarChip() {
+    const [snap, setSnap] = useState(() => monitor.getState());
+    const [open, setOpen] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
+    const anchorRef = useRef(null);
+
+    useEffect(() => {
+      const unsubscribe = monitor.subscribe(() => setSnap(monitor.getState()));
+      // 订阅建立后补一次快照，避免首帧与订阅之间的更新被漏掉。
+      setSnap(monitor.getState());
+      return unsubscribe;
+    }, []);
+
+    useEffect(() => {
+      const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+      return () => clearInterval(timer);
+    }, []);
+
+    const usage = snap.usage;
+    const limits = snap.limits;
+    const cc = snap.ccswitch || { phase: "idle", quota: null, error: null, note: null, fetching: false };
+    const ccQuota = cc.quota && Array.isArray(cc.quota.windows) && cc.quota.windows.length ? cc.quota : null;
+    const view = (() => {
+      const derived = deriveUsage(usage.rows, snap.today);
+      const hostPrimary = pickPrimary(limits.providers);
+      const primary = ccQuota || hostPrimary;
+      const main = pickMainWindows(primary);
+      return {
+        ...derived,
+        today: snap.today,
+        primary,
+        fromCcSwitch: !!ccQuota,
+        session: main.session,
+        weekly: main.weekly,
+        monthly: main.monthly,
+      };
+    })();
+
+    const hostPending = (limits.phase === "idle" || limits.phase === "loading") && !limits.providers.length;
+    const ccPending = (cc.phase === "idle" || cc.phase === "loading") && !ccQuota;
+    const limitsPending = !view.primary && (hostPending || ccPending);
+
+    // 底栏只放三个限额段（5h / 本周 / 本月），token 用量与明细都在点开后的详情里。
+    const chipChildren = [h(GaugeIcon, { key: "icon", size: 14, className: "tub-chip-icon" })];
+    const limitSlots = [
+      { key: "session", label: "5h", w: view.session },
+      { key: "weekly", label: "本周", w: view.weekly },
+      { key: "monthly", label: "本月", w: view.monthly },
+    ];
+    for (const slot of limitSlots) {
+      const w = slot.w;
+      const pct = w ? fmtPct(remainingPercent(w)) : limitsPending ? "…" : "—";
+      const level = w ? levelOf(Number(w.usedPercent) || 0) : null;
+      chipChildren.push(h("span", { key: `sep-${slot.key}`, className: "tub-sep", "aria-hidden": "true" }));
+      const seg = [h("span", { key: "lbl", className: "tub-lbl" }, slot.label)];
+      if (w) seg.push(h("span", { key: "rem", className: "tub-rem" }, "余"));
+      seg.push(h("b", { key: "val", className: "tub-num" + (level ? ` is-${level}` : "") + (!w ? " is-empty" : "") }, pct));
+      chipChildren.push(h("span", { key: `lim-${slot.key}`, className: "tub-seg" }, seg));
+    }
+
+    const toggle = () => {
+      const next = !open;
+      setOpen(next);
+      setNowMs(Date.now());
+      if (next) monitor.onPopoverOpen();
+    };
+
+    const close = (refocus) => {
+      setOpen(false);
+      if (refocus && anchorRef.current && typeof anchorRef.current.focus === "function") {
+        anchorRef.current.focus();
+      }
+    };
+
+    return h(
+      "span",
+      { className: "tub-root tub-chip-wrap" },
+      h(
+        "button",
+        {
+          ref: anchorRef,
+          type: "button",
+          className: "tub-chip" + (open ? " is-open" : ""),
+          "aria-haspopup": "dialog",
+          "aria-expanded": open,
+          "aria-label": "Token 用量与限额",
+          title: buildChipTitle(view, snap, nowMs),
+          onClick: toggle,
+        },
+        chipChildren,
+      ),
+      open
+        ? h(Popover, {
+            anchorRef,
+            onClose: close,
+            state: snap,
+            view,
+            nowMs,
+            onRefresh: () => {
+              monitor.refreshAll().catch(() => {});
+              setNowMs(Date.now());
+            },
+            onRetryUsage: () => {
+              monitor.retryUsage();
+            },
+            onRetryLimits: () => {
+              monitor.retryLimits();
+            },
+          })
+        : null,
+    );
+  }
+
+  return { StatusBarChip };
+}
+
+/* ------------------------------------------------------------------ */
+/* 入口                                                                  */
+/* ------------------------------------------------------------------ */
+
+export default function activate(ctx) {
+  const monitor = createMonitor(ctx);
+  const components = makeComponents(ctx, monitor);
+  ctx.ui.registerStatusBarItem({
+    key: "chip",
+    zone: "start",
+    order: 30,
+    component: components.StatusBarChip,
+  });
+  monitor.start();
+  return () => {
+    monitor.dispose();
+  };
+}

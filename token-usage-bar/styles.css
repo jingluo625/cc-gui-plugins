@@ -1,0 +1,629 @@
+/* ---------------------------------------------------------------------------
+ * token-usage-bar · 底栏芯片与详情弹层
+ * 只使用宿主语义 token（带浅色兜底），深色模式由宿主 token 自动切换。
+ * ------------------------------------------------------------------------- */
+
+.tub-root {
+  --tub-fg: var(--color-text-primary, #0a0a0a);
+  --tub-fg-2: var(--color-text-secondary, #737373);
+  --tub-fg-3: var(--color-text-tertiary, #a3a3a3);
+  --tub-bg: var(--color-background-primary-default, #ffffff);
+  --tub-bg-2: var(--color-background-secondary-default, #f5f5f5);
+  --tub-bg-3: var(--color-background-tertiary-default, #ebebeb);
+  --tub-line: var(--color-separator-border, #ebebeb);
+  --tub-line-strong: var(--color-border-button-hover, #d4d4d4);
+  --tub-accent: var(--color-accent-500, #3b82f6);
+  --tub-accent-strong: var(--color-accent-600, #2563eb);
+  --tub-danger: var(--color-text-error-primary, #ef4444);
+  --tub-warn: var(--color-text-warning-primary, #ea580c);
+  --tub-ok: var(--color-notification-success-foreground, #65a30d);
+  --tub-track: var(--color-chart-track, #ebebeb);
+  --tub-hover: color-mix(in srgb, var(--tub-fg) 6%, transparent);
+  --tub-accent-bg: color-mix(in srgb, var(--tub-accent) 10%, transparent);
+  --tub-warn-bg: color-mix(in srgb, var(--tub-warn) 10%, transparent);
+  --tub-shadow: var(
+    --shadow-dropdown,
+    0 12px 32px -8px rgba(0, 0, 0, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.06)
+  );
+  --tub-mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--tub-fg);
+  font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+}
+
+.tub-root *,
+.tub-root *::before,
+.tub-root *::after {
+  box-sizing: border-box;
+}
+
+.tub-root button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.tub-root button:disabled {
+  cursor: default;
+}
+
+.tub-root :focus-visible {
+  outline: 2px solid var(--tub-accent);
+  outline-offset: 2px;
+}
+
+/* ---- 底栏芯片 ------------------------------------------------------------ */
+
+.tub-root.tub-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.tub-root .tub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.tub-root .tub-chip:hover,
+.tub-root .tub-chip.is-open {
+  background: var(--tub-hover);
+  color: var(--tub-fg);
+}
+
+.tub-chip-icon {
+  flex: none;
+  color: var(--tub-fg-3);
+}
+
+.tub-root .tub-chip:hover .tub-chip-icon,
+.tub-root .tub-chip.is-open .tub-chip-icon {
+  color: var(--tub-fg-2);
+}
+
+.tub-seg {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tub-lbl {
+  color: var(--tub-fg-3);
+  font-weight: 500;
+}
+
+.tub-rem {
+  color: var(--tub-fg-3);
+  font-weight: 500;
+}
+
+.tub-root .tub-num {
+  color: var(--tub-fg);
+  font-weight: 600;
+}
+
+.tub-root .tub-num.is-warn {
+  color: var(--tub-warn);
+}
+
+.tub-root .tub-num.is-danger {
+  color: var(--tub-danger);
+}
+
+.tub-root .tub-num.is-empty {
+  color: var(--tub-fg-3);
+  font-weight: 500;
+}
+
+.tub-sep {
+  flex: none;
+  width: 1px;
+  height: 11px;
+  margin: 0 1px;
+  border-radius: 1px;
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}
+
+/* ---- 详情弹层 ------------------------------------------------------------ */
+
+.tub-root.tub-pop {
+  position: fixed;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--tub-line);
+  border-radius: 14px;
+  background: var(--tub-bg);
+  box-shadow: var(--tub-shadow);
+  font-size: 13px;
+  text-align: left;
+  white-space: normal;
+  cursor: auto;
+  user-select: text;
+  animation: tub-pop-in 140ms ease-out;
+}
+
+.tub-root.tub-pop:focus {
+  outline: none;
+}
+
+@keyframes tub-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tub-pop-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px 14px;
+  border-bottom: 1px solid var(--tub-line);
+}
+
+.tub-pop-head-icon {
+  flex: none;
+  color: var(--tub-accent);
+}
+
+.tub-pop-heads {
+  flex: 1;
+  min-width: 0;
+}
+
+.tub-pop-title {
+  color: var(--tub-fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.tub-pop-sub {
+  overflow: hidden;
+  color: var(--tub-fg-3);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tub-root .tub-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--tub-line);
+  border-radius: 7px;
+  background: var(--tub-bg-2);
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.tub-root .tub-btn:hover:not(:disabled) {
+  border-color: var(--tub-line-strong);
+  background: var(--tub-bg-3);
+  color: var(--tub-fg);
+}
+
+.tub-root .tub-btn:disabled {
+  opacity: 0.6;
+}
+
+.tub-root .tub-btn-sm {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.tub-pop-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 14px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.tub-card,
+.tub-provider {
+  border: 1px solid var(--tub-line);
+  border-radius: 12px;
+  background: var(--tub-bg);
+}
+
+.tub-card {
+  padding: 10px 12px;
+}
+
+.tub-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.tub-card-title {
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.tub-card-date {
+  color: var(--tub-fg-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tub-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0 4px;
+  color: var(--tub-fg-3);
+  font-size: 12px;
+}
+
+/* ---- 今日用量 ------------------------------------------------------------ */
+
+.tub-today {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tub-root .tub-today-num {
+  color: var(--tub-fg);
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tub-today-unit {
+  color: var(--tub-fg-3);
+  font-size: 12px;
+}
+
+.tub-today-cost {
+  margin-left: auto;
+  color: var(--tub-fg-2);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tub-split {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--tub-line);
+}
+
+.tub-split-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tub-split-item span {
+  color: var(--tub-fg-3);
+  font-size: 11px;
+}
+
+.tub-root .tub-split-item b {
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tub-card-foot {
+  margin-top: 7px;
+  color: var(--tub-fg-3);
+  font-size: 11px;
+}
+
+/* ---- 限额卡片 ------------------------------------------------------------ */
+
+.tub-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tub-provider {
+  padding: 10px 12px;
+}
+
+.tub-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tub-provider-name {
+  color: var(--tub-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tub-root .tub-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--tub-bg-2);
+  color: var(--tub-fg-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.tub-root .tub-badge.is-stale {
+  background: var(--tub-warn-bg);
+  color: var(--tub-warn);
+}
+
+.tub-root .tub-badge.is-fetched {
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  color: var(--tub-fg-3);
+  font-weight: 500;
+}
+
+.tub-limit {
+  margin-top: 9px;
+}
+
+.tub-limit-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tub-limit-name {
+  color: var(--tub-fg-2);
+  font-size: 12px;
+}
+
+.tub-root .tub-limit-pct {
+  color: var(--tub-fg);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tub-root .tub-limit-pct.is-warn {
+  color: var(--tub-warn);
+}
+
+.tub-root .tub-limit-pct.is-danger {
+  color: var(--tub-danger);
+}
+
+.tub-limit-sub {
+  margin-top: 3px;
+  color: var(--tub-fg-3);
+  font-size: 11px;
+}
+
+.tub-bar {
+  position: relative;
+  height: 6px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--tub-track);
+}
+
+.tub-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tub-accent);
+  transition: width 200ms ease;
+}
+
+.tub-bar.is-warn .tub-bar-fill {
+  background: var(--tub-warn);
+}
+
+.tub-bar.is-danger .tub-bar-fill {
+  background: var(--tub-danger);
+}
+
+.tub-bar-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: color-mix(in srgb, var(--tub-fg) 48%, transparent);
+  pointer-events: none;
+}
+
+.tub-provider-note {
+  margin-top: 5px;
+  color: var(--tub-fg-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.tub-extra {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 9px;
+  color: var(--tub-fg-2);
+  font-size: 12px;
+}
+
+.tub-root .tub-extra b {
+  justify-self: end;
+  color: var(--tub-fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tub-extra-bar {
+  grid-column: 1 / -1;
+}
+
+.tub-extra-bar .tub-bar {
+  margin-top: 2px;
+  height: 4px;
+}
+
+.tub-alert {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--tub-warn) 30%, var(--tub-line));
+  border-radius: 12px;
+  background: var(--tub-warn-bg);
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tub-alert-sub {
+  color: var(--tub-fg-3);
+  font-size: 11px;
+}
+
+.tub-note {
+  color: var(--tub-fg-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.tub-root .tub-note-err {
+  color: var(--tub-danger);
+}
+
+.tub-mt {
+  margin-top: 6px;
+}
+
+/* ---- 近 7 天 ------------------------------------------------------------- */
+
+.tub-days {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tub-day {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 50px 50px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.tub-day-lbl {
+  overflow: hidden;
+  color: var(--tub-fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tub-day.is-today .tub-day-lbl {
+  color: var(--tub-fg);
+  font-weight: 600;
+}
+
+.tub-day-bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--tub-track);
+}
+
+.tub-day-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tub-accent);
+  opacity: 0.72;
+}
+
+.tub-day.is-today .tub-day-fill {
+  opacity: 1;
+}
+
+.tub-root .tub-day-num {
+  color: var(--tub-fg);
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tub-day-cost {
+  color: var(--tub-fg-3);
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 底部说明 ------------------------------------------------------------ */
+
+.tub-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--tub-line);
+  color: var(--tub-fg-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
