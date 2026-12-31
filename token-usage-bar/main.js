@@ -2169,7 +2169,13 @@ function makeComponents(ctx, monitor) {
         "aria-label": "Token 用量详情",
         tabIndex: -1,
         style: pos
-          ? { ...tintStyle, left: `${pos.left}px`, bottom: `${pos.bottom}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px` }
+          ? {
+              ...tintStyle,
+              left: `${pos.left}px`,
+              bottom: `${pos.bottom}px`,
+              width: `${pos.width}px`,
+              maxHeight: `${pos.maxHeight}px`,
+            }
           : { ...tintStyle, visibility: "hidden" },
       },
       glassOn ? h("span", { key: "glass-aura", className: "tub-glass-aura", "aria-hidden": "true" }) : null,
@@ -2352,8 +2358,8 @@ function makeComponents(ctx, monitor) {
       .map((id) => BAR_SEGMENT_DEFS.find((d) => d.id === id))
       .filter(Boolean);
     const levels = [
-      { id: "clear", label: "清透", hint: "更通透，模糊更强，光斑和虹彩描边更明显" },
-      { id: "standard", label: "标准", hint: "更稳，可读性优先" },
+      { id: "clear", label: "清透", hint: "更通透、模糊更小，背后需要内容衬托" },
+      { id: "standard", label: "标准", hint: "磨砂模糊，可读性优先" },
     ];
     const colorModes = [
       { id: "gradient", label: "渐变", hint: "起始色 → 结束色斜向渐变，光斑与描边同步渐变" },
@@ -2499,7 +2505,9 @@ function makeComponents(ctx, monitor) {
             h(
               "div",
               { className: "tub-set-desc" },
-              level === "clear" ? "清透：更通透、模糊更强，光斑与描边更明显。" : "标准：更稳、可读性优先，光斑和描边更克制。",
+              level === "clear"
+                ? "清透：更通透、模糊更小，适合背后有内容的场景。"
+                : "标准：磨砂模糊，可读性优先。",
             ),
           ),
           h(

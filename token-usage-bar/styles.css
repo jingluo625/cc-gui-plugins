@@ -5,8 +5,7 @@
 
 .tub-root {
   --tub-fg: var(--color-text-primary, #0a0a0a);
-  --tub-fg-2: var(--color-text-secondary, #737373);
-  --tub-fg-3: var(--color-text-tertiary, #a3a3a3);
+  --tub-fg-2: var(--color-text-secondary, #6b6b6b);
   --tub-bg: var(--color-background-primary-default, #ffffff);
   --tub-bg-2: var(--color-background-secondary-default, #f5f5f5);
   --tub-bg-3: var(--color-background-tertiary-default, #ebebeb);
@@ -14,8 +13,8 @@
   --tub-line-strong: var(--color-border-button-hover, #d4d4d4);
   --tub-accent: var(--color-accent-500, #3b82f6);
   --tub-accent-strong: var(--color-accent-600, #2563eb);
-  --tub-danger: var(--color-text-error-primary, #ef4444);
-  --tub-warn: var(--color-text-warning-primary, #ea580c);
+  --tub-danger: var(--color-text-error-primary, #c81e1e);
+  --tub-warn: var(--color-text-warning-primary, #b45309);
   --tub-ok: var(--color-notification-success-foreground, #65a30d);
   --tub-track: var(--color-chart-track, #ebebeb);
   --tub-hover: color-mix(in srgb, var(--tub-fg) 6%, transparent);
@@ -28,9 +27,21 @@
   );
   --tub-mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
   color: var(--tub-fg);
-  font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif);
+  font-family: var(
+    --font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif
+  );
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.38;
   -webkit-font-smoothing: antialiased;
   text-align: left;
 }
@@ -52,8 +63,9 @@
   cursor: default;
 }
 
+/* 焦点环：3px 宽、2px 外偏（Apple HIG 风格） */
 .tub-root :focus-visible {
-  outline: 2px solid var(--tub-accent);
+  outline: 3px solid var(--tub-accent);
   outline-offset: 2px;
 }
 
@@ -73,7 +85,7 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  height: 22px;
+  height: 24px;
   padding: 0 6px;
   border-radius: 6px;
   color: var(--tub-fg-2);
@@ -93,7 +105,7 @@
 
 .tub-chip-icon {
   flex: none;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
 }
 
 .tub-root .tub-chip:hover .tub-chip-icon,
@@ -109,12 +121,12 @@
 }
 
 .tub-lbl {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-weight: 500;
 }
 
 .tub-rem {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-weight: 500;
 }
 
@@ -132,7 +144,7 @@
 }
 
 .tub-root .tub-num.is-empty {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-weight: 500;
 }
 
@@ -154,7 +166,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--tub-line);
-  border-radius: 14px;
+  border-radius: 22px;
   background: var(--tub-bg);
   box-shadow: var(--tub-shadow);
   font-size: 13px;
@@ -162,7 +174,7 @@
   white-space: normal;
   cursor: auto;
   user-select: text;
-  animation: tub-pop-in 140ms ease-out;
+  animation: tub-pop-in 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .tub-root.tub-pop:focus {
@@ -172,12 +184,18 @@
 @keyframes tub-pop-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(4px) scale(0.985);
   }
   to {
     opacity: 1;
     transform: none;
   }
+}
+
+/* 过渡曲线：0.32, 0.72, 0, 1；时长 0.3–0.4s */
+.tub-root.tub-glass.tub-pop,
+.tub-root.tub-glass .tub-chip {
+  transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .tub-pop-head {
@@ -208,7 +226,7 @@
 
 .tub-pop-sub {
   overflow: hidden;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -217,10 +235,10 @@
 
 .tub-root .tub-btn {
   flex: none;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 12px;
   border: 1px solid var(--tub-line);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--tub-bg-2);
   color: var(--tub-fg-2);
   font-size: 12px;
@@ -241,8 +259,8 @@
 }
 
 .tub-root .tub-btn-sm {
-  height: 24px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 10px;
   font-size: 11.5px;
 }
 
@@ -260,7 +278,7 @@
 .tub-card,
 .tub-provider {
   border: 1px solid var(--tub-line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--tub-bg);
 }
 
@@ -284,7 +302,7 @@
 }
 
 .tub-card-date {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -295,7 +313,7 @@
   align-items: flex-start;
   gap: 8px;
   padding: 6px 0 4px;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 12px;
 }
 
@@ -318,7 +336,7 @@
 }
 
 .tub-today-unit {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 12px;
 }
 
@@ -347,7 +365,7 @@
 }
 
 .tub-split-item span {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
 }
 
@@ -360,7 +378,7 @@
 
 .tub-card-foot {
   margin-top: 7px;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
 }
 
@@ -383,7 +401,7 @@
 
 .tub-picker-lbl {
   margin-right: 1px;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
 }
 
@@ -391,12 +409,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px 0 7px;
+  height: 28px;
+  padding: 0 10px 0 8px;
   border: 1px solid var(--tub-line);
   border-radius: 999px;
   background: var(--tub-bg-2);
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
@@ -486,7 +504,7 @@
   margin-left: auto;
   padding: 0;
   background: none;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-weight: 500;
 }
 
@@ -523,7 +541,7 @@
 
 .tub-limit-sub {
   margin-top: 3px;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
 }
 
@@ -563,7 +581,7 @@
 
 .tub-provider-note {
   margin-top: 5px;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11.5px;
   line-height: 1.5;
 }
@@ -609,12 +627,12 @@
 }
 
 .tub-alert-sub {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
 }
 
 .tub-note {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -682,7 +700,7 @@
 }
 
 .tub-day-cost {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   text-align: right;
   white-space: nowrap;
@@ -699,7 +717,7 @@
   gap: 4px 8px;
   padding: 8px 14px 10px;
   border-top: 1px solid var(--tub-line);
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   line-height: 1.4;
 }
@@ -713,68 +731,72 @@
 .tub-root.tub-glass {
   --tub-tint-a: #6cb8ff;
   --tub-tint-b: #ff86d9;
+  /* Regular 玻璃：20–40px 模糊、60–80% 底色、约 1.4x 饱和（Apple HIG 翻译值） */
   --tub-glass-blur-chip: 22px;
-  --tub-glass-blur-pop: 32px;
-  --tub-glass-sat: 185%;
-  --tub-glass-chip-bg: color-mix(in srgb, var(--tub-bg) 50%, transparent);
-  --tub-glass-chip-bg-hover: color-mix(in srgb, var(--tub-bg) 66%, transparent);
-  --tub-glass-pop-bg: color-mix(in srgb, var(--tub-bg) 58%, transparent);
-  --tub-glass-card-bg: color-mix(in srgb, var(--tub-bg) 48%, transparent);
-  --tub-glass-control-bg: color-mix(in srgb, var(--tub-bg-2) 54%, transparent);
-  --tub-glass-line: color-mix(in srgb, var(--tub-fg) 13%, transparent);
+  --tub-glass-blur-pop: 30px;
+  --tub-glass-sat: 140%;
+  --tub-glass-chip-bg: color-mix(in srgb, var(--tub-bg) 62%, transparent);
+  --tub-glass-chip-bg-hover: color-mix(in srgb, var(--tub-bg) 74%, transparent);
+  --tub-glass-pop-bg: color-mix(in srgb, var(--tub-bg) 68%, transparent);
+  /* 详情内卡片属于内容层：用近乎不透明的标准材质，不再叠加玻璃模糊 */
+  --tub-glass-card-bg: color-mix(in srgb, var(--tub-bg) 88%, transparent);
+  --tub-glass-control-bg: color-mix(in srgb, var(--tub-bg-2) 70%, transparent);
+  --tub-glass-line: color-mix(in srgb, var(--tub-fg) 12%, transparent);
   --tub-glass-border: color-mix(in srgb, var(--tub-fg) 16%, transparent);
-  --tub-glass-edge: rgba(255, 255, 255, 0.78);
-  --tub-glass-sheen: rgba(255, 255, 255, 0.5);
-  --tub-aura-opacity: 0.34;
+  --tub-glass-edge: rgba(255, 255, 255, 0.72);
+  --tub-glass-sheen: rgba(255, 255, 255, 0.46);
+  /* 色彩克制：光斑只做很轻的环境染色，文字保持单色 */
+  --tub-aura-opacity: 0.24;
   --tub-aura-blur: 9px;
-  --tub-aura-pop-opacity: 0.24;
+  --tub-aura-pop-opacity: 0.14;
   --tub-aura-pop-blur: 22px;
   --tub-aura-anim: 11s;
-  --tub-rim-opacity: 0.88;
+  --tub-rim-opacity: 0.85;
   --tub-glass-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.08),
-    0 8px 22px -10px color-mix(in srgb, var(--tub-tint-a) 60%, transparent),
-    0 2px 8px -2px rgba(0, 0, 0, 0.18);
+    inset 0 -1px 0 rgba(0, 0, 0, 0.06),
+    0 4px 12px -6px rgba(0, 0, 0, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.06);
   --tub-glass-pop-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.08),
-    0 30px 80px -24px color-mix(in srgb, var(--tub-tint-a) 55%, transparent),
-    0 16px 40px -16px color-mix(in srgb, var(--tub-tint-b) 28%, transparent);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.06),
+    0 18px 48px -16px color-mix(in srgb, var(--tub-tint-a) 30%, rgba(0, 0, 0, 0.2)),
+    0 4px 14px -6px rgba(0, 0, 0, 0.16);
 }
 
-/* 清透：更低的底色不透明度、更强的模糊/饱和/光斑与虹彩高光 */
+/* Clear 玻璃：底色 20–40%，模糊更小（8–16px 档），仅建议叠在丰富背景之上；
+   文字密集的卡片仍用不透明标准材质，保证可读性。 */
 .tub-root.tub-glass.tub-glass-clear {
-  --tub-glass-blur-chip: 30px;
-  --tub-glass-blur-pop: 46px;
-  --tub-glass-sat: 230%;
-  --tub-glass-chip-bg: color-mix(in srgb, var(--tub-bg) 24%, transparent);
-  --tub-glass-chip-bg-hover: color-mix(in srgb, var(--tub-bg) 42%, transparent);
-  --tub-glass-pop-bg: color-mix(in srgb, var(--tub-bg) 30%, transparent);
-  --tub-glass-card-bg: color-mix(in srgb, var(--tub-bg) 22%, transparent);
-  --tub-glass-control-bg: color-mix(in srgb, var(--tub-bg-2) 30%, transparent);
+  --tub-glass-blur-chip: 16px;
+  --tub-glass-blur-pop: 22px;
+  --tub-glass-sat: 155%;
+  --tub-glass-chip-bg: color-mix(in srgb, var(--tub-bg) 26%, transparent);
+  --tub-glass-chip-bg-hover: color-mix(in srgb, var(--tub-bg) 40%, transparent);
+  --tub-glass-pop-bg: color-mix(in srgb, var(--tub-bg) 32%, transparent);
+  --tub-glass-card-bg: color-mix(in srgb, var(--tub-bg) 92%, transparent);
+  --tub-glass-control-bg: color-mix(in srgb, var(--tub-bg-2) 78%, transparent);
   --tub-glass-line: color-mix(in srgb, var(--tub-fg) 11%, transparent);
   --tub-glass-border: color-mix(in srgb, var(--tub-fg) 13%, transparent);
-  --tub-glass-edge: rgba(255, 255, 255, 0.92);
-  --tub-glass-sheen: rgba(255, 255, 255, 0.62);
-  --tub-aura-opacity: 0.62;
+  --tub-glass-edge: rgba(255, 255, 255, 0.86);
+  --tub-glass-sheen: rgba(255, 255, 255, 0.56);
+  --tub-aura-opacity: 0.42;
   --tub-aura-blur: 11px;
-  --tub-aura-pop-opacity: 0.44;
+  --tub-aura-pop-opacity: 0.26;
   --tub-aura-pop-blur: 26px;
   --tub-aura-anim: 9s;
-  --tub-rim-opacity: 1;
+  --tub-rim-opacity: 0.95;
   --tub-glass-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.06),
-    0 10px 28px -10px color-mix(in srgb, var(--tub-tint-a) 72%, transparent),
-    0 4px 14px -6px color-mix(in srgb, var(--tub-tint-b) 48%, transparent);
+    inset 0 -1px 0 rgba(0, 0, 0, 0.05),
+    0 6px 16px -8px rgba(0, 0, 0, 0.26),
+    0 1px 2px rgba(0, 0, 0, 0.08);
   --tub-glass-pop-shadow:
     inset 0 1px 0 var(--tub-glass-edge),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.06),
-    0 34px 90px -26px color-mix(in srgb, var(--tub-tint-a) 65%, transparent),
-    0 16px 40px -16px color-mix(in srgb, var(--tub-tint-b) 36%, transparent);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.05),
+    0 22px 56px -18px color-mix(in srgb, var(--tub-tint-a) 34%, rgba(0, 0, 0, 0.22)),
+    0 6px 18px -8px rgba(0, 0, 0, 0.18);
 }
 
 /* 不支持 backdrop-filter 时降级：底色更实、光斑收敛 */
@@ -799,10 +821,10 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(36% 42% at 18% 32%, color-mix(in srgb, var(--tub-tint-a) 95%, transparent), transparent 70%),
-    radial-gradient(32% 40% at 82% 28%, color-mix(in srgb, var(--tub-tint-b) 86%, transparent), transparent 70%),
-    radial-gradient(42% 46% at 62% 86%, color-mix(in srgb, var(--tub-tint-b) 66%, transparent), transparent 72%),
-    radial-gradient(34% 40% at 28% 82%, color-mix(in srgb, var(--tub-tint-a) 70%, transparent), transparent 70%);
+    radial-gradient(36% 42% at 18% 32%, color-mix(in srgb, var(--tub-tint-a) 82%, transparent), transparent 70%),
+    radial-gradient(32% 40% at 82% 28%, color-mix(in srgb, var(--tub-tint-b) 74%, transparent), transparent 70%),
+    radial-gradient(42% 46% at 62% 86%, color-mix(in srgb, var(--tub-tint-b) 52%, transparent), transparent 72%),
+    radial-gradient(34% 40% at 28% 82%, color-mix(in srgb, var(--tub-tint-a) 56%, transparent), transparent 70%);
   filter: blur(var(--tub-aura-blur, 9px)) saturate(140%);
   opacity: var(--tub-aura-opacity, 0.34);
   animation: tub-liquid-drift var(--tub-aura-anim, 11s) ease-in-out infinite alternate;
@@ -833,11 +855,11 @@
   border-radius: inherit;
   background: linear-gradient(
     125deg,
-    rgba(255, 255, 255, 0.95) 0%,
-    color-mix(in srgb, var(--tub-tint-a) 78%, #ffffff) 24%,
-    color-mix(in srgb, var(--tub-tint-b) 76%, #ffffff) 50%,
-    rgba(255, 255, 255, 0.9) 82%,
-    color-mix(in srgb, var(--tub-tint-a) 72%, #ffffff) 100%
+    rgba(255, 255, 255, 0.96) 0%,
+    color-mix(in srgb, var(--tub-tint-a) 46%, #ffffff) 26%,
+    color-mix(in srgb, var(--tub-tint-b) 44%, #ffffff) 52%,
+    rgba(255, 255, 255, 0.92) 82%,
+    color-mix(in srgb, var(--tub-tint-a) 40%, #ffffff) 100%
   );
   background-size: 220% 220%;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -870,8 +892,8 @@
   isolation: isolate;
   flex: 0 0 auto;
   gap: 4px;
-  height: 25px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 10px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
@@ -879,8 +901,8 @@
   background-image:
     linear-gradient(
       135deg,
-      color-mix(in srgb, var(--tub-tint-a) 30%, transparent) 0%,
-      color-mix(in srgb, var(--tub-tint-b) 26%, transparent) 100%
+      color-mix(in srgb, var(--tub-tint-a) 18%, transparent) 0%,
+      color-mix(in srgb, var(--tub-tint-b) 15%, transparent) 100%
     ),
     linear-gradient(
       180deg,
@@ -945,8 +967,8 @@
   background-image:
     linear-gradient(
       135deg,
-      color-mix(in srgb, var(--tub-tint-a) 22%, transparent) 0%,
-      color-mix(in srgb, var(--tub-tint-b) 18%, transparent) 100%
+      color-mix(in srgb, var(--tub-tint-a) 12%, transparent) 0%,
+      color-mix(in srgb, var(--tub-tint-b) 10%, transparent) 100%
     ),
     radial-gradient(120% 70% at 8% -12%, var(--tub-glass-sheen) 0%, transparent 56%),
     radial-gradient(90% 55% at 102% -4%, rgba(255, 255, 255, 0.3) 0%, transparent 60%),
@@ -973,25 +995,22 @@
 
 /* ---- 弹层内部：卡片 / 控件半透明化 ---- */
 
+/* 内容层（卡片）使用标准材质，不再叠加液态玻璃：可读性优先，避免玻璃叠玻璃 */
 .tub-root.tub-glass .tub-card,
 .tub-root.tub-glass .tub-provider {
-  border-color: rgba(255, 255, 255, 0.26);
+  border-color: color-mix(in srgb, var(--tub-fg) 10%, transparent);
   background: var(--tub-glass-card-bg);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.36),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.04),
-    0 1px 0 rgba(255, 255, 255, 0.08);
-  -webkit-backdrop-filter: blur(6px) saturate(130%);
-  backdrop-filter: blur(6px) saturate(130%);
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .tub-root.tub-glass.tub-glass-clear .tub-card,
 .tub-root.tub-glass.tub-glass-clear .tub-provider {
-  border-color: rgba(255, 255, 255, 0.34);
+  border-color: color-mix(in srgb, var(--tub-fg) 11%, transparent);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.5),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.04),
-    0 1px 0 rgba(255, 255, 255, 0.1);
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .tub-root.tub-glass .tub-split {
@@ -1002,8 +1021,6 @@
   border-color: rgba(255, 255, 255, 0.26);
   background: var(--tub-glass-control-bg);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
-  -webkit-backdrop-filter: blur(8px) saturate(150%);
-  backdrop-filter: blur(8px) saturate(150%);
 }
 
 .tub-root.tub-glass .tub-btn:hover:not(:disabled) {
@@ -1088,13 +1105,11 @@
   border-radius: 999px;
   background: var(--tub-glass-control-bg, var(--tub-bg-2));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
-  -webkit-backdrop-filter: blur(10px) saturate(150%);
-  backdrop-filter: blur(10px) saturate(150%);
 }
 
 .tub-root .tub-seg-btn {
-  height: 22px;
-  padding: 0 11px;
+  height: 26px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -1178,7 +1193,7 @@
 .tub-set-card {
   overflow: hidden;
   border: 1px solid var(--tub-line);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--tub-bg);
 }
 
@@ -1218,7 +1233,7 @@
 }
 
 .tub-set-desc {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1226,30 +1241,31 @@
 .tub-root .tub-switch {
   position: relative;
   flex: none;
-  width: 40px;
-  height: 22px;
+  width: 42px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--tub-line-strong);
   border-radius: 999px;
   background: var(--tub-bg-2);
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition: background-color 250ms cubic-bezier(0.32, 0.72, 0, 1), border-color 250ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* 开关开启态用系统绿色（toggles / color 语义） */
 .tub-root .tub-switch.is-on {
-  border-color: var(--tub-accent);
-  background: var(--tub-accent);
+  border-color: var(--tub-ok, #34c759);
+  background: var(--tub-ok, #34c759);
 }
 
 .tub-switch-thumb {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  transition: transform 160ms cubic-bezier(0.22, 0.8, 0.3, 1);
+  transition: transform 250ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .tub-root .tub-switch.is-on .tub-switch-thumb {
@@ -1299,12 +1315,12 @@
 }
 
 .tub-root .tub-color-input {
-  width: 30px;
-  height: 24px;
+  width: 34px;
+  height: 28px;
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--tub-line-strong);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--tub-bg-2);
   cursor: pointer;
   -webkit-appearance: none;
@@ -1331,7 +1347,7 @@
 }
 
 .tub-color-hex {
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-family: var(--tub-mono, ui-monospace, monospace);
   font-size: 11px;
 }
@@ -1357,7 +1373,7 @@
   align-items: center;
   gap: 4px;
   width: 56px;
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   line-height: 1.2;
   white-space: nowrap;
@@ -1464,7 +1480,7 @@
   margin-right: 8px;
   border-radius: 6px;
   background: var(--tub-bg-2);
-  color: var(--tub-fg-3);
+  color: var(--tub-fg-2);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -1486,11 +1502,11 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid var(--tub-line);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--tub-bg-2);
   color: var(--tub-fg-2);
   font-size: 12px;
@@ -1506,4 +1522,71 @@
 .tub-root .tub-move-btn:disabled {
   opacity: 0.38;
   cursor: default;
+}
+
+/* ---- 无障碍状态（Apple HIG：减少透明度 / 增强对比 / 减少动态效果） ---- */
+
+/* 减少透明度：所有玻璃面退化为不透明背景，去掉模糊、光斑与虹彩描边 */
+@media (prefers-reduced-transparency: reduce) {
+  .tub-root.tub-glass .tub-chip,
+  .tub-root.tub-glass.tub-pop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-image: none;
+    background-color: var(--tub-bg);
+    border-color: var(--tub-line);
+    box-shadow: var(--tub-shadow);
+  }
+
+  .tub-root.tub-glass .tub-chip::after,
+  .tub-root .tub-glass-aura,
+  .tub-root .tub-glass-rim {
+    display: none;
+  }
+
+  .tub-root.tub-glass .tub-card,
+  .tub-root.tub-glass .tub-provider {
+    background: var(--tub-bg);
+  }
+}
+
+/* 增强对比：加深文字与描边，卡片回到纯色底 */
+@media (prefers-contrast: more) {
+  .tub-root {
+    --tub-fg-2: var(--tub-fg);
+  }
+
+  .tub-root.tub-glass .tub-chip,
+  .tub-root.tub-glass.tub-pop,
+  .tub-root.tub-pop {
+    border-color: color-mix(in srgb, var(--tub-fg) 55%, transparent);
+  }
+
+  .tub-root.tub-glass .tub-card,
+  .tub-root.tub-glass .tub-provider {
+    border-color: color-mix(in srgb, var(--tub-fg) 45%, transparent);
+    background: var(--tub-bg);
+  }
+
+  .tub-root .tub-btn,
+  .tub-root .tub-toggle,
+  .tub-root .tub-move-btn,
+  .tub-root .tub-switch,
+  .tub-root .tub-seg-btn.is-on {
+    border-color: color-mix(in srgb, var(--tub-fg) 55%, transparent);
+  }
+
+  .tub-sep {
+    background: color-mix(in srgb, var(--tub-fg) 60%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tub-root *,
+  .tub-root *::before,
+  .tub-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
