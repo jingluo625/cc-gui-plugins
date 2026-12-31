@@ -1,0 +1,404 @@
+/* ---------------------------------------------------------------------------
+ * session-workspace-mover · 移动到工作区弹层
+ * 只使用宿主语义 token（带浅色兜底），深色模式随宿主 token 自动切换。
+ * ------------------------------------------------------------------------- */
+
+.swm-root {
+  --swm-fg: var(--color-text-primary, #0a0a0a);
+  --swm-fg-2: var(--color-text-secondary, #737373);
+  --swm-fg-3: var(--color-text-tertiary, #a3a3a3);
+  --swm-bg: var(--color-background-primary-default, #ffffff);
+  --swm-bg-2: var(--color-background-secondary-default, #f5f5f5);
+  --swm-bg-3: var(--color-background-tertiary-default, #ebebeb);
+  --swm-line: var(--color-separator-border, #ebebeb);
+  --swm-line-strong: var(--color-border-button-hover, #d4d4d4);
+  --swm-accent: var(--color-accent-500, #3b82f6);
+  --swm-accent-strong: var(--color-accent-600, #2563eb);
+  --swm-danger: var(--color-text-error-primary, #ef4444);
+  --swm-ok: var(--color-notification-success-foreground, #65a30d);
+  --swm-warn: var(--color-text-warning-primary, #ea580c);
+  --swm-hover: color-mix(in srgb, var(--swm-fg) 6%, transparent);
+  --swm-accent-bg: color-mix(in srgb, var(--swm-accent) 10%, transparent);
+  --swm-shadow: var(
+    --shadow-dropdown,
+    0 12px 32px -8px rgba(0, 0, 0, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.06)
+  );
+  --swm-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif);
+  --swm-mono: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  color: var(--swm-fg);
+  font-family: var(--swm-font);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+}
+
+.swm-root *,
+.swm-root *::before,
+.swm-root *::after {
+  box-sizing: border-box;
+}
+
+.swm-root button {
+  font-family: inherit;
+}
+
+.swm-root :focus-visible {
+  outline: 2px solid var(--swm-accent);
+  outline-offset: 2px;
+}
+
+.swm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.34);
+  pointer-events: auto;
+}
+
+.swm-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100vw - 32px));
+  max-height: min(72vh, 560px);
+  border: 1px solid var(--swm-line-strong);
+  border-radius: 12px;
+  background: var(--swm-bg);
+  box-shadow: var(--swm-shadow);
+  overflow: hidden;
+}
+
+.swm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+
+.swm-head-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.swm-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.swm-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 5px;
+  color: var(--swm-fg-2);
+  font-size: 12px;
+}
+
+.swm-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--swm-accent-bg);
+  color: var(--swm-accent-strong);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.swm-sub-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swm-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--swm-fg-2);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.swm-close:hover:not(:disabled) {
+  background: var(--swm-hover);
+  color: var(--swm-fg);
+}
+
+.swm-close:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.swm-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--swm-bg-2);
+  color: var(--swm-fg-2);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.swm-current-label {
+  flex: none;
+  color: var(--swm-fg-3);
+}
+
+.swm-current-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--swm-mono);
+  font-size: 11px;
+}
+
+.swm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  min-height: 0;
+}
+
+.swm-search {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--swm-line-strong);
+  border-radius: 8px;
+  background: var(--swm-bg);
+  color: var(--swm-fg);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.swm-search::placeholder {
+  color: var(--swm-fg-3);
+}
+
+.swm-search:focus {
+  border-color: var(--swm-accent);
+}
+
+.swm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  max-height: 300px;
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+
+.swm-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--swm-fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.swm-item:hover:not(:disabled) {
+  background: var(--swm-hover);
+}
+
+.swm-item:disabled {
+  cursor: default;
+}
+
+.swm-item.is-busy {
+  background: var(--swm-accent-bg);
+}
+
+.swm-item-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.swm-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swm-item-busy {
+  flex: none;
+  color: var(--swm-accent-strong);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.swm-item-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--swm-fg-3);
+  font-family: var(--swm-mono);
+  font-size: 11px;
+}
+
+.swm-empty {
+  padding: 18px 8px;
+  color: var(--swm-fg-3);
+  text-align: center;
+  font-size: 12px;
+}
+
+.swm-hint {
+  margin-top: 2px;
+  color: var(--swm-fg-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.swm-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 16px 20px;
+  color: var(--swm-fg-2);
+  font-size: 13px;
+}
+
+.swm-state-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.swm-error {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--swm-danger) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--swm-danger) 8%, transparent);
+  color: var(--swm-danger);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.swm-notice {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--swm-bg-2);
+  color: var(--swm-fg-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.swm-success {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--swm-ok) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--swm-ok) 8%, transparent);
+  color: var(--swm-fg);
+  font-size: 13px;
+}
+
+.swm-success-path {
+  margin-top: 4px;
+  color: var(--swm-fg-2);
+  font-family: var(--swm-mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.swm-warnings {
+  margin: 0;
+  padding: 8px 10px 8px 24px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--swm-warn) 8%, transparent);
+  color: var(--swm-warn);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.swm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.swm-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--swm-line-strong);
+  border-radius: 7px;
+  background: var(--swm-bg);
+  color: var(--swm-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.swm-btn:hover {
+  background: var(--swm-hover);
+}
+
+.swm-btn-primary {
+  border-color: var(--swm-accent);
+  background: var(--swm-accent);
+  color: #fff;
+}
+
+.swm-btn-primary:hover {
+  background: var(--swm-accent-strong);
+}
+
+.swm-spinner {
+  flex: none;
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid color-mix(in srgb, var(--swm-fg) 18%, transparent);
+  border-top-color: var(--swm-accent);
+  border-radius: 50%;
+  animation: swm-spin 0.7s linear infinite;
+}
+
+@keyframes swm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swm-spinner {
+    animation: none;
+  }
+}
