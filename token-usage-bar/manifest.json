@@ -1,9 +1,9 @@
 {
   "id": "token-usage-bar",
   "name": "Token 用量底栏",
-  "version": "1.6.4",
+  "version": "1.16.0",
   "tier": "js",
-  "description": "底栏显示今日消耗 token 与 5h / 本周 / 本月剩余限额（优先 CC Switch 的 OpenCode Go 配额，其次 Claude / Codex 官方限额）；液态玻璃主题可选清透 / 标准；点击查看今日、近 7 天 token 用量与明细。支持 macOS 与 Windows。",
+  "description": "底栏显示今日 token 与 5h / 本周 / 本月剩余限额；底栏各段与详情各模块均可自由排序或隐藏；液态玻璃主题按 Apple HIG / Liquid Glass 规范打磨（分层、克制用色、无障碍状态、桌面控件尺寸与对比度），可自定义纯色 / 渐变并选择渐变预设。支持 macOS / Windows。",
   "sdkVersion": ">=0.3.25",
   "minAppVersion": "1.1.9",
   "permissions": [
@@ -15,6 +15,7 @@
     "exec:printenv",
     "network:opencode.ai",
     "exec:node",
-    "storage"
+    "storage",
+    "ui:settings-section"
   ]
 }
