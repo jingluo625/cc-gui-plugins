@@ -65,6 +65,68 @@ const GITHUB_REPO_URL = "https://github.com/jingluo625/cc-gui-plugins";
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 /** 近 7 天列表排序：asc（正序，早→晚）| desc（逆序，晚→早）；ctx.storage 持久化。 */
 const DAYS_ORDER_KEY = "daysOrder:v1";
+/** 详情弹层模块的顺序与隐藏列表；ctx.storage 持久化。 */
+const DETAIL_MODULES_KEY = "detailModules:v1";
+const DETAIL_MODULE_DEFS = [
+  { id: "today", label: "今日用量", hint: "总 token、估算费用与输入 / 输出 / 缓存读写拆分" },
+  { id: "limits", label: "限额", hint: "供应商选择与 OpenCode Go / Claude / Codex 限额卡片" },
+  { id: "days", label: "近 7 天", hint: "最近 7 天逐日用量、费用与柱状条" },
+];
+const DETAIL_MODULE_IDS = DETAIL_MODULE_DEFS.map((m) => m.id);
+
+function defaultDetailModules() {
+  return { order: DETAIL_MODULE_IDS.slice(), hidden: [] };
+}
+
+function normalizeDetailModules(value) {
+  const src = value && typeof value === "object" ? value : {};
+  const order = [];
+  if (Array.isArray(src.order)) {
+    for (const id of src.order) {
+      if (DETAIL_MODULE_IDS.includes(id) && !order.includes(id)) order.push(id);
+    }
+  }
+  for (const id of DETAIL_MODULE_IDS) if (!order.includes(id)) order.push(id);
+  const hidden = [];
+  if (Array.isArray(src.hidden)) {
+    for (const id of src.hidden) {
+      if (DETAIL_MODULE_IDS.includes(id) && !hidden.includes(id)) hidden.push(id);
+    }
+  }
+  return { order, hidden };
+}
+
+/** 底栏芯片各段的顺序与隐藏列表；ctx.storage 持久化。 */
+const BAR_SEGMENTS_KEY = "barSegments:v1";
+const BAR_SEGMENT_DEFS = [
+  { id: "today", label: "今日用量", hint: "今日消耗的 token 总量（悬停可见 tokens 与请求数）" },
+  { id: "session", label: "5 小时限额", hint: "5 小时窗口剩余百分比（5h 余 N%）" },
+  { id: "weekly", label: "本周限额", hint: "每周窗口剩余百分比（本周 余 N%）" },
+  { id: "monthly", label: "本月限额", hint: "每月窗口剩余百分比（本月 余 N%）" },
+];
+const BAR_SEGMENT_IDS = BAR_SEGMENT_DEFS.map((d) => d.id);
+
+function defaultBarSegments() {
+  return { order: BAR_SEGMENT_IDS.slice(), hidden: [] };
+}
+
+function normalizeBarSegments(value) {
+  const src = value && typeof value === "object" ? value : {};
+  const order = [];
+  if (Array.isArray(src.order)) {
+    for (const id of src.order) {
+      if (BAR_SEGMENT_IDS.includes(id) && !order.includes(id)) order.push(id);
+    }
+  }
+  for (const id of BAR_SEGMENT_IDS) if (!order.includes(id)) order.push(id);
+  const hidden = [];
+  if (Array.isArray(src.hidden)) {
+    for (const id of src.hidden) {
+      if (BAR_SEGMENT_IDS.includes(id) && !hidden.includes(id)) hidden.push(id);
+    }
+  }
+  return { order, hidden };
+}
 
 function normalizeGlassLevel(value) {
   return value === "clear" ? "clear" : "standard";
@@ -673,6 +735,8 @@ function createMonitor(ctx) {
     glassBar: defaultGlassConfig(),
     glassPop: defaultGlassConfig(),
     daysOrder: "desc",
+    detailModules: defaultDetailModules(),
+    barSegments: defaultBarSegments(),
     refreshing: false,
   };
   const listeners = new Set();
@@ -698,6 +762,8 @@ function createMonitor(ctx) {
   let glassBarTouched = false;
   let glassPopTouched = false;
   let daysOrderTouched = false;
+  let detailModulesTouched = false;
+  let barSegmentsTouched = false;
 
   let changeTimer = null;
   let doneTimer = null;
@@ -1295,6 +1361,82 @@ function createMonitor(ctx) {
     }
   }
 
+  /** 更新详情模块的顺序 / 隐藏列表并持久化。 */
+  function setDetailModules(value) {
+    if (disposed) return;
+    detailModulesTouched = true;
+    const next = normalizeDetailModules(value);
+    const cur = normalizeDetailModules(state.detailModules);
+    const same =
+      cur.order.join() === next.order.join() &&
+      cur.hidden.slice().sort().join() === next.hidden.slice().sort().join();
+    if (same) return;
+    setState({ detailModules: next });
+    persistStorage(DETAIL_MODULES_KEY, next);
+  }
+
+  function toggleDetailModule(id) {
+    if (!DETAIL_MODULE_IDS.includes(id)) return;
+    const cur = normalizeDetailModules(state.detailModules);
+    const hidden = cur.hidden.includes(id) ? cur.hidden.filter((x) => x !== id) : cur.hidden.concat([id]);
+    setDetailModules({ ...cur, hidden });
+  }
+
+  function moveDetailModule(id, direction) {
+    const cur = normalizeDetailModules(state.detailModules);
+    const i = cur.order.indexOf(id);
+    if (i < 0) return;
+    const j = i + (direction === "up" ? -1 : 1);
+    if (j < 0 || j >= cur.order.length) return;
+    const order = cur.order.slice();
+    const tmp = order[i];
+    order[i] = order[j];
+    order[j] = tmp;
+    setDetailModules({ ...cur, order });
+  }
+
+  function resetDetailModules() {
+    setDetailModules(defaultDetailModules());
+  }
+
+  /** 更新底栏芯片各段的顺序 / 隐藏列表并持久化。 */
+  function setBarSegments(value) {
+    if (disposed) return;
+    barSegmentsTouched = true;
+    const next = normalizeBarSegments(value);
+    const cur = normalizeBarSegments(state.barSegments);
+    const same =
+      cur.order.join() === next.order.join() &&
+      cur.hidden.slice().sort().join() === next.hidden.slice().sort().join();
+    if (same) return;
+    setState({ barSegments: next });
+    persistStorage(BAR_SEGMENTS_KEY, next);
+  }
+
+  function toggleBarSegment(id) {
+    if (!BAR_SEGMENT_IDS.includes(id)) return;
+    const cur = normalizeBarSegments(state.barSegments);
+    const hidden = cur.hidden.includes(id) ? cur.hidden.filter((x) => x !== id) : cur.hidden.concat([id]);
+    setBarSegments({ ...cur, hidden });
+  }
+
+  function moveBarSegment(id, direction) {
+    const cur = normalizeBarSegments(state.barSegments);
+    const i = cur.order.indexOf(id);
+    if (i < 0) return;
+    const j = i + (direction === "up" ? -1 : 1);
+    if (j < 0 || j >= cur.order.length) return;
+    const order = cur.order.slice();
+    const tmp = order[i];
+    order[i] = order[j];
+    order[j] = tmp;
+    setBarSegments({ ...cur, order });
+  }
+
+  function resetBarSegments() {
+    setBarSegments(defaultBarSegments());
+  }
+
   function onPopoverOpen() {
     if (disposed) return;
     void loadUsage();
@@ -1455,6 +1597,30 @@ function createMonitor(ctx) {
       /* 读不到详情独立配置时回退共用设置 */
     }
 
+    // 读取详情模块的顺序与隐藏列表（默认：今日用量 / 限额 / 近 7 天，全部显示）。
+    try {
+      Promise.resolve(ctx.storage.get(DETAIL_MODULES_KEY))
+        .then((saved) => {
+          if (disposed || detailModulesTouched || !saved) return;
+          setState({ detailModules: normalizeDetailModules(saved) });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到历史模块设置时使用默认顺序并全部显示 */
+    }
+
+    // 读取底栏各段的顺序与隐藏列表（默认：今日用量 / 5h / 本周 / 本月，全部显示）。
+    try {
+      Promise.resolve(ctx.storage.get(BAR_SEGMENTS_KEY))
+        .then((saved) => {
+          if (disposed || barSegmentsTouched || !saved) return;
+          setState({ barSegments: normalizeBarSegments(saved) });
+        })
+        .catch(() => {});
+    } catch {
+      /* 读不到历史底栏设置时使用默认顺序并全部显示 */
+    }
+
     // 读取上次选择的近 7 天排序（默认逆序）。
     try {
       Promise.resolve(ctx.storage.get(DAYS_ORDER_KEY))
@@ -1513,6 +1679,14 @@ function createMonitor(ctx) {
     setGlassColor,
     setGlassSync,
     setDaysOrder,
+    setDetailModules,
+    toggleDetailModule,
+    moveDetailModule,
+    resetDetailModules,
+    setBarSegments,
+    toggleBarSegment,
+    moveBarSegment,
+    resetBarSegments,
     onPopoverOpen,
   };
 }
@@ -1712,7 +1886,7 @@ function makeComponents(ctx, monitor) {
     }
     return h(
       "div",
-      { className: "tub-card" },
+      { className: "tub-card", "data-module": "today" },
       h(
         "div",
         { className: "tub-card-head" },
@@ -1735,7 +1909,7 @@ function makeComponents(ctx, monitor) {
     const max = Math.max(1, ...days.map((d) => d.tokens));
     return h(
       "div",
-      { className: "tub-card" },
+      { className: "tub-card", "data-module": "days" },
       h(
         "div",
         { className: "tub-card-head tub-days-head" },
@@ -2043,14 +2217,41 @@ function makeComponents(ctx, monitor) {
       h(
         "div",
         { className: "tub-pop-body" },
-        h(TodayCard, { sum: view.todaySum, today: view.today, usage, onRetry: props.onRetryUsage }),
-        limitsBody,
-        h(DaysCard, {
-          days: view.days,
-          today: view.today,
-          weekSum: view.weekSum,
-          order: state.daysOrder,
-        }),
+        ...(() => {
+          const modCfg = normalizeDetailModules(state.detailModules);
+          const hidden = new Set(modCfg.hidden);
+          const renderers = {
+            today: () =>
+              h(TodayCard, {
+                key: "module-today",
+                sum: view.todaySum,
+                today: view.today,
+                usage,
+                onRetry: props.onRetryUsage,
+              }),
+            limits: () =>
+              h("div", { key: "module-limits", className: "tub-module-limits", "data-module": "limits" }, limitsBody),
+            days: () =>
+              h(DaysCard, {
+                key: "module-days",
+                days: view.days,
+                today: view.today,
+                weekSum: view.weekSum,
+                order: state.daysOrder,
+              }),
+          };
+          const nodes = modCfg.order.filter((id) => !hidden.has(id)).map((id) => renderers[id]());
+          if (nodes.length === 0) {
+            return [
+              h(
+                "div",
+                { key: "modules-empty", className: "tub-empty" },
+                "详情模块已全部隐藏，可在「设置 → 插件 → Token 用量底栏 → 详情模块」里重新显示。",
+              ),
+            ];
+          }
+          return nodes;
+        })(),
       ),
       h("footer", { className: "tub-foot" }, h("span", null, footLeft)),
     );
@@ -2142,6 +2343,14 @@ function makeComponents(ctx, monitor) {
     const color = cfg.color;
     const activePreset = findGlassGradientPreset(color);
     const daysOrder = normalizeDaysOrder(snap.daysOrder);
+    const detailModules = normalizeDetailModules(snap.detailModules);
+    const detailModuleDefs = detailModules.order
+      .map((id) => DETAIL_MODULE_DEFS.find((d) => d.id === id))
+      .filter(Boolean);
+    const barSegments = normalizeBarSegments(snap.barSegments);
+    const barSegmentDefs = barSegments.order
+      .map((id) => BAR_SEGMENT_DEFS.find((d) => d.id === id))
+      .filter(Boolean);
     const levels = [
       { id: "clear", label: "清透", hint: "更通透，模糊更强，光斑和虹彩描边更明显" },
       { id: "standard", label: "标准", hint: "更稳，可读性优先" },
@@ -2469,6 +2678,192 @@ function makeComponents(ctx, monitor) {
         { className: "tub-set-card" },
         h(
           "div",
+          { className: "tub-set-row" },
+          h(
+            "div",
+            { className: "tub-set-info" },
+            h("div", { className: "tub-set-title tub-set-title-sm" }, "底栏显示"),
+            h(
+              "div",
+              { className: "tub-set-desc" },
+              "调整底栏芯片里各段的顺序；用右侧开关隐藏或显示。顺序与开关都会记住（全部隐藏时只保留图标，仍可点击打开详情）。",
+            ),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "tub-btn tub-btn-sm",
+              title: "恢复默认顺序并显示全部底栏段",
+              onClick: () => monitor.resetBarSegments(),
+            },
+            "恢复默认",
+          ),
+        ),
+        barSegmentDefs.map((def, idx) => {
+          const hidden = barSegments.hidden.includes(def.id);
+          const first = idx === 0;
+          const last = idx === barSegmentDefs.length - 1;
+          return h(
+            "div",
+            {
+              key: def.id,
+              className: "tub-set-row tub-module-row" + (hidden ? " is-hidden" : ""),
+              "data-bar-seg": def.id,
+            },
+            h(
+              "div",
+              { className: "tub-module-main" },
+              h("span", { className: "tub-module-index", "aria-hidden": "true" }, String(idx + 1)),
+              h(
+                "div",
+                { className: "tub-set-info" },
+                h("div", { className: "tub-set-title tub-set-title-sm" }, def.label),
+                h("div", { className: "tub-set-desc" }, def.hint),
+              ),
+            ),
+            h(
+              "div",
+              { className: "tub-module-controls" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "tub-move-btn",
+                  disabled: first,
+                  "aria-label": `上移 ${def.label}`,
+                  title: "上移",
+                  onClick: () => monitor.moveBarSegment(def.id, "up"),
+                },
+                "↑",
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "tub-move-btn",
+                  disabled: last,
+                  "aria-label": `下移 ${def.label}`,
+                  title: "下移",
+                  onClick: () => monitor.moveBarSegment(def.id, "down"),
+                },
+                "↓",
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  role: "switch",
+                  "aria-checked": !hidden,
+                  "aria-label": `${def.label} 显示`,
+                  className: "tub-switch" + (!hidden ? " is-on" : ""),
+                  title: hidden ? "点击显示该段" : "点击隐藏该段",
+                  onClick: () => monitor.toggleBarSegment(def.id),
+                },
+                h("span", { className: "tub-switch-thumb", "aria-hidden": "true" }),
+              ),
+            ),
+          );
+        }),
+      ),
+      h(
+        "section",
+        { className: "tub-set-card" },
+        h(
+          "div",
+          { className: "tub-set-row" },
+          h(
+            "div",
+            { className: "tub-set-info" },
+            h("div", { className: "tub-set-title tub-set-title-sm" }, "详情模块"),
+            h(
+              "div",
+              { className: "tub-set-desc" },
+              "调整点击底栏后详情弹层里各模块的顺序；用右侧开关隐藏或显示模块。顺序与开关都会记住。",
+            ),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "tub-btn tub-btn-sm",
+              title: "恢复默认顺序并显示全部模块",
+              onClick: () => monitor.resetDetailModules(),
+            },
+            "恢复默认",
+          ),
+        ),
+        detailModuleDefs.map((def, idx) => {
+          const hidden = detailModules.hidden.includes(def.id);
+          const first = idx === 0;
+          const last = idx === detailModuleDefs.length - 1;
+          return h(
+            "div",
+            {
+              key: def.id,
+              className: "tub-set-row tub-module-row" + (hidden ? " is-hidden" : ""),
+              "data-module": def.id,
+            },
+            h(
+              "div",
+              { className: "tub-module-main" },
+              h("span", { className: "tub-module-index", "aria-hidden": "true" }, String(idx + 1)),
+              h(
+                "div",
+                { className: "tub-set-info" },
+                h("div", { className: "tub-set-title tub-set-title-sm" }, def.label),
+                h("div", { className: "tub-set-desc" }, def.hint),
+              ),
+            ),
+            h(
+              "div",
+              { className: "tub-module-controls" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "tub-move-btn",
+                  disabled: first,
+                  "aria-label": `上移 ${def.label}`,
+                  title: "上移",
+                  onClick: () => monitor.moveDetailModule(def.id, "up"),
+                },
+                "↑",
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "tub-move-btn",
+                  disabled: last,
+                  "aria-label": `下移 ${def.label}`,
+                  title: "下移",
+                  onClick: () => monitor.moveDetailModule(def.id, "down"),
+                },
+                "↓",
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  role: "switch",
+                  "aria-checked": !hidden,
+                  "aria-label": `${def.label} 显示`,
+                  className: "tub-switch" + (!hidden ? " is-on" : ""),
+                  title: hidden ? "点击显示该模块" : "点击隐藏该模块",
+                  onClick: () => monitor.toggleDetailModule(def.id),
+                },
+                h("span", { className: "tub-switch-thumb", "aria-hidden": "true" }),
+              ),
+            ),
+          );
+        }),
+      ),
+      h(
+        "section",
+        { className: "tub-set-card" },
+        h(
+          "div",
           { className: "tub-set-row tub-github-row" },
           h(
             "div",
@@ -2545,33 +2940,41 @@ function makeComponents(ctx, monitor) {
 
     const barGlass = glassConfigFor(snap, "bar");
     const glassOn = barGlass.enabled;
-    // 底栏：今日消耗 token + 三个剩余限额段（5h / 本周 / 本月）；更细的用量在点击后的详情里。
+    const barSegments = normalizeBarSegments(snap.barSegments);
+    const barHidden = new Set(barSegments.hidden);
+    const visibleBarSegments = barSegments.order.filter((id) => !barHidden.has(id));
+
+    // 底栏：今日消耗 token 与三个剩余限额段，按设置顺序 / 显示状态渲染；
+    // 全部隐藏时只保留图标，点击仍可打开详情。
     const chipChildren = [
       ...(glassOn ? [h("span", { key: "glass-aura", className: "tub-glass-aura", "aria-hidden": "true" })] : []),
       ...(glassOn ? [h("span", { key: "glass-rim", className: "tub-glass-rim", "aria-hidden": "true" })] : []),
       h(GaugeIcon, { key: "icon", size: 14, className: "tub-chip-icon" }),
-      h(
-        "span",
-        { key: "today", className: "tub-seg" },
-        h("span", { key: "lbl", className: "tub-lbl" }, "今日"),
-        h("b", { key: "val", className: "tub-num" + (usageLoading || usageFailed ? " is-empty" : "") }, todayText),
-      ),
     ];
-    const limitSlots = [
-      { key: "session", label: "5h", w: view.session },
-      { key: "weekly", label: "本周", w: view.weekly },
-      { key: "monthly", label: "本月", w: view.monthly },
-    ];
-    for (const slot of limitSlots) {
-      const w = slot.w;
+    const renderLimitSegment = (id, label, w) => {
       const pct = w ? fmtPct(remainingPercent(w)) : limitsPending ? "…" : "—";
       const level = w ? levelOf(Number(w.usedPercent) || 0) : null;
-      chipChildren.push(h("span", { key: `sep-${slot.key}`, className: "tub-sep", "aria-hidden": "true" }));
-      const seg = [h("span", { key: "lbl", className: "tub-lbl" }, slot.label)];
+      const seg = [h("span", { key: "lbl", className: "tub-lbl" }, label)];
       if (w) seg.push(h("span", { key: "rem", className: "tub-rem" }, "余"));
       seg.push(h("b", { key: "val", className: "tub-num" + (level ? ` is-${level}` : "") + (!w ? " is-empty" : "") }, pct));
-      chipChildren.push(h("span", { key: `lim-${slot.key}`, className: "tub-seg" }, seg));
-    }
+      return h("span", { key: `seg-${id}`, className: "tub-seg", "data-bar-seg": id }, seg);
+    };
+    const segmentRenderers = {
+      today: () =>
+        h(
+          "span",
+          { key: "seg-today", className: "tub-seg", "data-bar-seg": "today" },
+          h("span", { key: "lbl", className: "tub-lbl" }, "今日"),
+          h("b", { key: "val", className: "tub-num" + (usageLoading || usageFailed ? " is-empty" : "") }, todayText),
+        ),
+      session: () => renderLimitSegment("session", "5h", view.session),
+      weekly: () => renderLimitSegment("weekly", "本周", view.weekly),
+      monthly: () => renderLimitSegment("monthly", "本月", view.monthly),
+    };
+    visibleBarSegments.forEach((id, idx) => {
+      if (idx > 0) chipChildren.push(h("span", { key: `sep-${id}`, className: "tub-sep", "aria-hidden": "true" }));
+      chipChildren.push(segmentRenderers[id]());
+    });
 
     const toggle = () => {
       const next = !open;

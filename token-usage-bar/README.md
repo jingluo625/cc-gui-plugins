@@ -1,6 +1,6 @@
 # Token 用量底栏（token-usage-bar）
 
-CC GUI 底栏插件（**macOS / Windows 通用**）：底栏显示 **今日消耗 token**，以及 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与限额卡片（可按供应商勾选显示）；设置页可开关**液态玻璃**主题（底栏与详情可**分别设置**或**同步设置**）、选择程度（**清透 / 标准**）、自定义**纯色 / 渐变**颜色（渐变提供**常用渐变预设**一键套用），以及近 7 天明细排序（默认**逆序**）。
+CC GUI 底栏插件（**macOS / Windows 通用**）：底栏显示 **今日消耗 token**，以及 **5h**、**本周**、**本月** 三段**剩余**额度百分比；点击弹出详情查看今日 / 本周 token 用量、近 7 天明细与限额卡片（可按供应商勾选显示）；设置页可开关**液态玻璃**主题（底栏与详情可**分别设置**或**同步设置**）、选择程度（**清透 / 标准**）、自定义**纯色 / 渐变**颜色（渐变提供**常用渐变预设**一键套用），以及近 7 天明细排序（默认**逆序**）；底栏各段（今日 / 5h / 本周 / 本月）与详情弹层的模块（今日用量 / 限额 / 近 7 天）均可在设置页自由调整顺序或隐藏。
 
 仓库地址：[https://github.com/jingluo625/cc-gui-plugins](https://github.com/jingluo625/cc-gui-plugins)（插件在 `token-usage-bar/` 目录）。
 
@@ -85,6 +85,28 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 - 只叠加在宿主语义 token 上，深色模式自动跟随；系统开启「减少动态效果」时停止漂移/流光动画；不支持 `backdrop-filter` 时自动降级为更实底色。
 - 全部效果为纯 CSS（`styles.css` 末尾「液态玻璃主题」段落），不引入图片或外部资源。
 
+## 底栏段排序与隐藏
+
+设置在 **CC GUI 设置 → 插件 → Token 用量底栏 → 底栏显示**：
+
+- 列出底栏四段：**今日用量**（今日 X）、**5 小时限额**（5h 余 N%）、**本周限额**（本周 余 N%）、**本月限额**（本月 余 N%），按当前生效顺序编号。
+- 每行右侧：`↑` / `↓` 调整顺序；显示开关关闭后该段从底栏芯片隐藏，重新打开即恢复。
+- 右上角「恢复默认」回到默认顺序（今日用量 → 5h → 本周 → 本月）并显示全部段。
+- 全部隐藏时底栏只保留左侧图标（仍可点击打开详情，悬停提示仍显示完整信息）。
+- 通过 `ctx.storage` 持久化（键 `barSegments:v1`，结构 `{ order: ["today","session","weekly","monthly"], hidden: [] }`），立即生效、重启后保留；非法/缺失数据自动补全归一。
+
+## 详情模块排序与隐藏
+
+设置在 **CC GUI 设置 → 插件 → Token 用量底栏 → 详情模块**：
+
+- 列出三个模块：**今日用量**、**限额**、**近 7 天**，按当前生效顺序编号显示。
+- 每行右侧：
+  - `↑` / `↓`：上移 / 下移调整顺序（已在最前/最后时对应按钮禁用）；
+  - 显示开关：关闭后该模块在详情弹层中隐藏，重新打开即恢复。
+- 右上角「恢复默认」一键回到默认顺序（今日用量 → 限额 → 近 7 天）并显示全部模块。
+- 详情弹层按设置后的顺序 / 显示状态渲染；若三个模块全部隐藏，弹层会提示去设置里重新显示。
+- 顺序与隐藏状态通过 `ctx.storage` 持久化（键 `detailModules:v1`，结构 `{ order: ["today","limits","days"], hidden: [] }`），立即生效、重启后保留。
+
 ## 自动刷新
 
 - 用量：每分钟重新查询；宿主扫描完成、轮次结束（`usage://done`，延迟 2s）会立即刷新；每 2 分钟调用一次 `usage.prices()` 保持宿主日志扫描器运行。
@@ -107,7 +129,7 @@ Claude Code 经 CC Switch 代理时，宿主 `ctx.limits` 只能读 Claude / Cod
 | `limits.read` | 读取 Claude / Codex 官方订阅限额（宿主向官方接口查询；插件拿不到凭据） |
 | `events` | 订阅 `usage://updated` / `usage://done`，轮次结束尽快更新 |
 | `ui:settings-section` | 注册设置页「Token 用量底栏」，并从详情右上角「设置」按钮跳转 |
-| `storage` | 记住详情里勾选了哪些供应商（`hiddenProviders:v1`）、液态玻璃开关 / 程度 / 颜色（共用的 `glassEnabled:v1` / `glassLevel:v1` / `glassColor:v1`，同步开关 `glassSync:v1`，分别设置时的 `glassBar:v1` / `glassPop:v1`）与近 7 天排序（`daysOrder:v1`） |
+| `storage` | 记住详情里勾选了哪些供应商（`hiddenProviders:v1`）、液态玻璃开关 / 程度 / 颜色（共用的 `glassEnabled:v1` / `glassLevel:v1` / `glassColor:v1`，同步开关 `glassSync:v1`，分别设置时的 `glassBar:v1` / `glassPop:v1`）、近 7 天排序（`daysOrder:v1`）、详情模块顺序 / 隐藏（`detailModules:v1`）与底栏段顺序 / 隐藏（`barSegments:v1`） |
 | `exec:sqlite3` | macOS / Linux：只读查询 `~/.cc-switch/cc-switch.db`，并用 `readfile()` 读 `~/.cc-switch/live-state.json` 以确定当前路由 |
 | `exec:printenv` | macOS / Linux：读取 `HOME` 以定位 `~/.cc-switch` |
 | `exec:node` | Windows：用 `node -e` + 内置 `node:sqlite`（Node.js ≥ 22.5）只读 CC Switch 数据库；macOS / Linux 仅在 sqlite3 路径失败时回退 |

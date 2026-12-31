@@ -1440,3 +1440,70 @@
   font-size: 12px;
 }
 
+
+/* ---- 设置页：详情模块排序与隐藏 ---- */
+
+.tub-module-limits {
+  min-width: 0;
+}
+
+.tub-module-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+
+.tub-module-index {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  border-radius: 6px;
+  background: var(--tub-bg-2);
+  color: var(--tub-fg-3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.tub-module-row.is-hidden .tub-set-info {
+  opacity: 0.55;
+}
+
+.tub-module-controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.tub-root .tub-move-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--tub-line);
+  border-radius: 7px;
+  background: var(--tub-bg-2);
+  color: var(--tub-fg-2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.tub-root .tub-move-btn:hover:not(:disabled) {
+  border-color: var(--tub-line-strong);
+  background: var(--tub-bg-3);
+  color: var(--tub-fg);
+}
+
+.tub-root .tub-move-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
