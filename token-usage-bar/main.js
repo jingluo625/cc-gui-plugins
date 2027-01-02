@@ -141,6 +141,58 @@ function normalizeHexColor(value, fallback) {
   return HEX_COLOR_RE.test(v) ? v : fallback;
 }
 
+/* ---- 高级取色器用的 HSV / HEX 互转（参考 DawnUI colour-wheel） ---- */
+function hexToRgb(hex) {
+  const h = normalizeHexColor(hex, "#000000");
+  return {
+    r: parseInt(h.slice(1, 3), 16),
+    g: parseInt(h.slice(3, 5), 16),
+    b: parseInt(h.slice(5, 7), 16),
+  };
+}
+
+function rgbToHex(r, g, b) {
+  const to = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return "#" + to(r) + to(g) + to(b);
+}
+
+function rgbToHsv(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  let h = 0;
+  if (d) {
+    if (max === rn) h = ((gn - bn) / d) % 6;
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h, s: max ? (d / max) * 100 : 0, v: max * 100 };
+}
+
+function hsvToHex(h, s, v) {
+  const hh = ((h % 360) + 360) % 360;
+  const ss = Math.max(0, Math.min(100, s)) / 100;
+  const vv = Math.max(0, Math.min(100, v)) / 100;
+  const c = vv * ss;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = vv - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hh < 60) [r, g, b] = [c, x, 0];
+  else if (hh < 120) [r, g, b] = [x, c, 0];
+  else if (hh < 180) [r, g, b] = [0, c, x];
+  else if (hh < 240) [r, g, b] = [0, x, c];
+  else if (hh < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
+}
+
 function normalizeGlassColor(value) {
   const src = value && typeof value === "object" ? value : {};
   return {
@@ -1692,6 +1744,61 @@ function createMonitor(ctx) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 动效工具（参考 anime.js 的 easing / stagger 思路，无外部依赖）            */
+/* ------------------------------------------------------------------ */
+
+const MOTION_EASE = {
+  outExpo: "cubic-bezier(0.16, 1, 0.3, 1)",
+  outBack: "cubic-bezier(0.34, 1.56, 0.64, 1)",
+  outQuart: "cubic-bezier(0.25, 1, 0.5, 1)",
+};
+
+function prefersReducedMotion() {
+  try {
+    return (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** WAAPI 薄封装：不支持 animate 或用户偏好减少动态时静默跳过，不影响组件行为。 */
+function motionAnimate(node, keyframes, options) {
+  if (!node || typeof node.animate !== "function" || prefersReducedMotion()) return null;
+  const opts = Object.assign({ duration: 320, easing: MOTION_EASE.outExpo, fill: "none" }, options || {});
+  try {
+    const anim = node.animate(keyframes, opts);
+    if (anim && anim.finished && typeof anim.finished.catch === "function") anim.finished.catch(() => {});
+    return anim;
+  } catch {
+    return null;
+  }
+}
+
+/** 复制摘要的降级实现（老 WebView / 无 clipboard API 时）。 */
+function fallbackCopyText(text, done) {
+  try {
+    if (typeof document === "undefined" || typeof document.execCommand !== "function") return;
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    if (ok && typeof done === "function") done();
+  } catch {
+    /* 忽略：复制失败不弹错 */
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 组件（全部通过 ctx.react.createElement 构建，无 JSX）                    */
 /* ------------------------------------------------------------------ */
 
@@ -1720,6 +1827,81 @@ function makeComponents(ctx, monitor) {
     );
   }
 
+  /* 里程表式数值：数字字符变化时只让变化的数位从下方滚入（参考 DawnUI unit-toggle），
+     文本节点仍是原样字符，不影响复制/读屏/测试断言。 */
+  function RollingText(props) {
+    const text = String(props.text == null ? "" : props.text);
+    const tag = props.as || "span";
+    let digitIndex = 0;
+    const parts = Array.from(text).map((ch, i) => {
+      if (ch >= "0" && ch <= "9") {
+        const idx = digitIndex++;
+        return h(
+          "span",
+          {
+            key: `${i}-${ch}`,
+            className: "tub-roll-d",
+            style: { "--tub-roll-i": idx },
+          },
+          ch,
+        );
+      }
+      return ch;
+    });
+    return h(
+      tag,
+      { className: (props.className ? props.className + " " : "") + "tub-roll", title: props.title },
+      parts,
+    );
+  }
+
+  function EyeIcon(props) {
+    const off = !!(props && props.off);
+    return h(
+      "svg",
+      {
+        className: (props && props.className) || undefined,
+        width: (props && props.size) || 15,
+        height: (props && props.size) || 15,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 2,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+      },
+      h("path", { d: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" }),
+      h("circle", { cx: 12, cy: 12, r: 2.8 }),
+      off ? h("path", { d: "M4 4l16 16" }) : null,
+    );
+  }
+
+  function CopyIcon(props) {
+    const done = !!(props && props.done);
+    return h(
+      "svg",
+      {
+        className: (props && props.className) || undefined,
+        width: (props && props.size) || 15,
+        height: (props && props.size) || 15,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 2,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+      },
+      done
+        ? h("path", { d: "M5 12.5l4.2 4.2L19 7", pathLength: 1 })
+        : [
+            h("rect", { key: "back", x: 8, y: 8, width: 11, height: 11, rx: 2.4, className: "tub-copy-back" }),
+            h("rect", { key: "front", x: 5, y: 5, width: 11, height: 11, rx: 2.4, className: "tub-copy-front" }),
+          ],
+    );
+  }
+
   function Bar(props) {
     const pct = Math.max(0, Math.min(100, Number(props.pct) || 0));
     const tick = props.tick == null ? null : Math.max(0, Math.min(100, Number(props.tick)));
@@ -1732,29 +1914,126 @@ function makeComponents(ctx, monitor) {
     );
   }
 
+  /* 迷你环形仪表：外圈剩余比例 + 细刻度表示窗口已流逝时间（参考 DawnUI rings / tide-progress）。 */
+  function LimitRing(props) {
+    const pct = Math.max(0, Math.min(100, Number(props.pct) || 0));
+    const tick = Math.max(0, Math.min(100, Number(props.tick) || 0));
+    const radius = 14;
+    const center = 18;
+    const angle = -Math.PI / 2 + (tick / 100) * Math.PI * 2;
+    const tickX1 = center + Math.cos(angle) * 10.5;
+    const tickY1 = center + Math.sin(angle) * 10.5;
+    const tickX2 = center + Math.cos(angle) * 16.8;
+    const tickY2 = center + Math.sin(angle) * 16.8;
+    return h(
+      "svg",
+      {
+        className: "tub-limit-ring",
+        width: 36,
+        height: 36,
+        viewBox: "0 0 36 36",
+        "aria-hidden": "true",
+      },
+      h("circle", { className: "tub-ring-track", cx: center, cy: center, r: radius, fill: "none", strokeWidth: 3.2 }),
+      h("circle", {
+        className: "tub-ring-arc",
+        cx: center,
+        cy: center,
+        r: radius,
+        fill: "none",
+        strokeWidth: 3.2,
+        strokeLinecap: "round",
+        pathLength: 100,
+        strokeDasharray: "100 100",
+        strokeDashoffset: 100 - pct,
+        transform: `rotate(-90 ${center} ${center})`,
+      }),
+      h("line", {
+        className: "tub-ring-tick",
+        x1: tickX1,
+        y1: tickY1,
+        x2: tickX2,
+        y2: tickY2,
+        strokeWidth: 1.6,
+        strokeLinecap: "round",
+      }),
+    );
+  }
+
   function LimitRow(props) {
     const w = props.w;
     const nowMs = props.nowMs;
+    const privacy = !!props.privacy;
     const used = Number(w.usedPercent) || 0;
     const remaining = remainingPercent(w);
     const level = levelOf(used);
+    const rowRef = useRef(null);
+    const prevLevelRef = useRef(null);
+    const pctText = privacy ? "剩余 ••" : `剩余 ${fmtPct(remaining)}`;
+    const subText = privacy ? "已用 •• · 重置于已隐藏" : `已用 ${fmtPct(used)} · ${resetText(w, nowMs)}`;
+
+    // 越线一次性提醒（参考 DawnUI fuel / fever）：只在等级变化、进入警示区时弹一下。
+    useEffect(() => {
+      const prev = prevLevelRef.current;
+      const cur = level || "ok";
+      prevLevelRef.current = cur;
+      if (!prev || prev === cur || !level) return;
+      const root = rowRef.current;
+      if (!root) return;
+      const fill = root.querySelector(".tub-bar-fill");
+      if (fill) {
+        motionAnimate(
+          fill,
+          [
+            { transform: "scaleX(1)" },
+            { transform: "scaleX(1.06)", offset: 0.35 },
+            { transform: "scaleX(1)" },
+          ],
+          { duration: 560, easing: MOTION_EASE.outExpo },
+        );
+      }
+      const pctEl = root.querySelector(".tub-limit-pct");
+      if (pctEl) {
+        motionAnimate(
+          pctEl,
+          [
+            { transform: "scale(1)" },
+            { transform: "scale(1.12)", offset: 0.4 },
+            { transform: "scale(1)" },
+          ],
+          { duration: 460, easing: MOTION_EASE.outBack },
+        );
+      }
+    }, [level]);
+
     return h(
       "div",
-      { className: "tub-limit" },
+      { ref: rowRef, className: "tub-limit" + (level ? ` is-${level}` : "") },
       h(
         "div",
         { className: "tub-limit-head" },
-        h("span", { className: "tub-limit-name" }, windowLabel(w)),
-        h("span", { className: "tub-limit-pct" + (level ? ` is-${level}` : ""), title: `已用 ${fmtPct(used)}` }, `剩余 ${fmtPct(remaining)}`),
+        h(
+          "span",
+          { className: "tub-limit-title" },
+          h(LimitRing, { pct: remaining, tick: elapsedPercent(w, nowMs) }),
+          h("span", { className: "tub-limit-name" }, windowLabel(w)),
+        ),
+        h(RollingText, {
+          as: "span",
+          className: "tub-limit-pct" + (level ? ` is-${level}` : ""),
+          title: privacy ? "已隐藏" : `已用 ${fmtPct(used)}`,
+          text: pctText,
+        }),
       ),
       h(Bar, { pct: remaining, tick: elapsedPercent(w, nowMs), level }),
-      h("div", { className: "tub-limit-sub" }, `已用 ${fmtPct(used)} · ${resetText(w, nowMs)}`),
+      h("div", { className: "tub-limit-sub" }, subText),
     );
   }
 
   function ProviderCard(props) {
     const p = props.p;
     const nowMs = props.nowMs;
+    const privacy = !!props.privacy;
     const windows = (Array.isArray(p.windows) ? p.windows : []).slice().sort((a, b) => windowRank(a) - windowRank(b));
     const stale = isStaleProvider(p);
     const statusText = p.status && p.status !== "ok" ? providerStatusText(p) : null;
@@ -1780,7 +2059,7 @@ function makeComponents(ctx, monitor) {
       body = h(
         "div",
         null,
-        windows.map((w, i) => h(LimitRow, { key: `${p.id}-${w.id || i}`, w, nowMs })),
+        windows.map((w, i) => h(LimitRow, { key: `${p.id}-${w.id || i}`, w, nowMs, privacy })),
       );
     } else {
       let text = "暂无限额窗口数据。";
@@ -1803,7 +2082,7 @@ function makeComponents(ctx, monitor) {
 
     return h(
       "div",
-      { className: "tub-provider" },
+      { className: "tub-provider", "data-provider-id": p.id },
       head,
       body,
       p.source === "ccswitch"
@@ -1833,7 +2112,13 @@ function makeComponents(ctx, monitor) {
             "div",
             { className: "tub-extra" },
             h("span", null, "额外用量"),
-            h("b", null, `${fmtUsd(Number(extra.usedUsd) || 0)} / ${fmtUsd(Number(extra.limitUsd) || 0)}`),
+            h(
+              "b",
+              null,
+              privacy
+                ? "$•• / $••"
+                : `${fmtUsd(Number(extra.usedUsd) || 0)} / ${fmtUsd(Number(extra.limitUsd) || 0)}`,
+            ),
             h("div", { className: "tub-extra-bar" }, h(Bar, { pct: extraPct, tick: null })),
           )
         : null,
@@ -1845,6 +2130,7 @@ function makeComponents(ctx, monitor) {
     const today = props.today;
     const usage = props.usage;
     const onRetry = props.onRetry;
+    const privacy = !!props.privacy;
     const hasRows = usage.rows.length > 0;
     let body = null;
     if (usage.phase === "loading" && !hasRows) {
@@ -1857,7 +2143,7 @@ function makeComponents(ctx, monitor) {
         h("button", { type: "button", className: "tub-btn tub-btn-sm", onClick: onRetry }, "重试"),
       );
     } else {
-      const foot = [`${sum.requests} 次请求`];
+      const foot = [`${privacy ? "••" : sum.requests} 次请求`];
       if (sum.unknownModels.length > 0) foot.push(`${sum.unknownModels.length} 个模型无价格，费用未计入`);
       body = h(
         "div",
@@ -1865,9 +2151,13 @@ function makeComponents(ctx, monitor) {
         h(
           "div",
           { className: "tub-today" },
-          h("b", { className: "tub-today-num" }, fmtTokens(sum.tokens)),
+          privacy
+            ? h("b", { className: "tub-today-num" }, "•••")
+            : h(RollingText, { as: "b", className: "tub-today-num", text: fmtTokens(sum.tokens) }),
           h("span", { className: "tub-today-unit" }, "tokens"),
-          sum.hasCost ? h("span", { className: "tub-today-cost" }, `≈ ${fmtUsd(sum.cost)}`) : null,
+          sum.hasCost
+            ? h("span", { className: "tub-today-cost" }, privacy ? "≈ $••" : `≈ ${fmtUsd(sum.cost)}`)
+            : null,
         ),
         h(
           "div",
@@ -1877,7 +2167,7 @@ function makeComponents(ctx, monitor) {
               "div",
               { key: label, className: "tub-split-item" },
               h("span", null, label),
-              h("b", null, fmtTokens(value)),
+              h("b", null, privacy ? "••" : fmtTokens(value)),
             ),
           ),
         ),
@@ -1904,9 +2194,29 @@ function makeComponents(ctx, monitor) {
     const days = props.days;
     const today = props.today;
     const weekSum = props.weekSum;
+    const privacy = !!props.privacy;
     const order = normalizeDaysOrder(props.order);
     const ordered = order === "desc" ? days.slice().reverse() : days;
     const max = Math.max(1, ...days.map((d) => d.tokens));
+    const [hoverKey, setHoverKey] = useState(null);
+    const [pinKey, setPinKey] = useState(null);
+    const activeKey = hoverKey || pinKey;
+    const active = activeKey ? ordered.find((d) => d.key === activeKey) || null : null;
+    const activeIndex = active ? ordered.indexOf(active) : -1;
+
+    const stepActive = (delta) => {
+      if (!ordered.length) return;
+      let idx = activeIndex;
+      if (idx < 0) {
+        idx = ordered.findIndex((d) => d.key === today);
+        if (idx < 0) idx = ordered.length - 1;
+      } else {
+        idx = Math.max(0, Math.min(ordered.length - 1, idx + delta));
+      }
+      setHoverKey(null);
+      setPinKey(ordered[idx].key);
+    };
+
     return h(
       "div",
       { className: "tub-card", "data-module": "days" },
@@ -1917,24 +2227,375 @@ function makeComponents(ctx, monitor) {
         h(
           "div",
           { className: "tub-days-tools" },
-          h("span", { className: "tub-card-date" }, `本周（周一至今）${fmtTokens(weekSum.tokens)} tok`),
+          h(
+            "span",
+            { className: "tub-card-date" },
+            privacy ? "本周（周一至今）•• tok" : `本周（周一至今）${fmtTokens(weekSum.tokens)} tok`,
+          ),
         ),
       ),
       h(
         "div",
-        { className: "tub-days" },
-        ordered.map((d) => {
+        { className: "tub-day-preview" + (active ? " is-on" : ""), "aria-live": "polite" },
+        active
+          ? [
+              h("span", { key: "date", className: "tub-day-preview-date" }, fmtDayLong(active.key)),
+              h(
+                "b",
+                { key: "tok", className: "tub-day-preview-tok" },
+                privacy ? "•• tokens" : `${fmtTokens(active.tokens)} tokens`,
+              ),
+              active.hasCost && active.cost > 0
+                ? h(
+                    "span",
+                    { key: "cost", className: "tub-day-preview-cost" },
+                    privacy ? "≈ $••" : `≈ ${fmtUsd(active.cost)}`,
+                  )
+                : null,
+              h(
+                "span",
+                { key: "req", className: "tub-day-preview-req" },
+                privacy ? "•• 次请求" : `${active.requests} 次请求`,
+              ),
+            ]
+          : "悬停、点击或按方向键查看每日明细",
+      ),
+      h(
+        "div",
+        {
+          className: "tub-days",
+          role: "group",
+          "aria-label": "近 7 天用量明细（方向键切换日期）",
+          tabIndex: 0,
+          onKeyDown: (e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+              e.preventDefault();
+              stepActive(1);
+            } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+              e.preventDefault();
+              stepActive(-1);
+            } else if (e.key === "Escape" && (hoverKey || pinKey)) {
+              e.stopPropagation();
+              setHoverKey(null);
+              setPinKey(null);
+            }
+          },
+          onPointerLeave: () => setHoverKey(null),
+        },
+        ordered.map((d, idx) => {
           const width = d.tokens > 0 ? Math.max(2, (d.tokens / max) * 100) : 0;
+          const isActive = activeKey === d.key;
+          const isPinned = pinKey === d.key;
           return h(
             "div",
-            { key: d.key, className: "tub-day" + (d.key === today ? " is-today" : "") },
+            {
+              key: d.key,
+              className:
+                "tub-day" +
+                (d.key === today ? " is-today" : "") +
+                (isActive ? " is-active" : "") +
+                (activeKey && !isActive ? " is-dim" : "") +
+                (isPinned ? " is-pinned" : ""),
+              style: { "--tub-i": idx },
+              "data-day-key": d.key,
+              onPointerEnter: () => setHoverKey(d.key),
+              onPointerMove: () => {
+                if (hoverKey !== d.key) setHoverKey(d.key);
+              },
+              onClick: () => {
+                setPinKey((cur) => (cur === d.key ? null : d.key));
+                setHoverKey(null);
+              },
+            },
             h("span", { className: "tub-day-lbl" }, fmtDay(d.key, today)),
             h("div", { className: "tub-day-bar" }, h("div", { className: "tub-day-fill", style: { width: `${width}%` } })),
-            h("span", { className: "tub-day-num" }, fmtTokens(d.tokens)),
-            h("span", { className: "tub-day-cost" }, d.hasCost && d.cost > 0 ? fmtUsd(d.cost) : ""),
+            h("span", { className: "tub-day-num" }, privacy ? "••" : fmtTokens(d.tokens)),
+            h(
+              "span",
+              { className: "tub-day-cost" },
+              privacy ? (d.hasCost && d.cost > 0 ? "$••" : "") : d.hasCost && d.cost > 0 ? fmtUsd(d.cost) : "",
+            ),
           );
         }),
       ),
+    );
+  }
+
+  /* 高级取色：色相环 + 饱和度/亮度方块 + HEX 输入（参考 DawnUI colour-wheel）。
+     原生 color input 保留在字段里作为无障碍/键盘回退。 */
+  function ColorField(props) {
+    const lbl = props.label;
+    const fieldKey = props.fieldKey;
+    const value = normalizeHexColor(props.value, "#000000");
+    const disabled = !!props.disabled;
+    const [open, setOpen] = useState(false);
+    const [popPos, setPopPos] = useState(null);
+    const rootRef = useRef(null);
+    const advRef = useRef(null);
+    const wheelRef = useRef(null);
+    const svRef = useRef(null);
+    const dragRef = useRef(null);
+    const lastEmittedRef = useRef(value);
+    const initialHsv = (() => {
+      const rgb = hexToRgb(value);
+      return rgbToHsv(rgb.r, rgb.g, rgb.b);
+    })();
+    const [hsv, setHsv] = useState(initialHsv);
+    const hsvRef = useRef(initialHsv);
+    const [hexText, setHexText] = useState(value);
+
+    // 外部值变化（原生取色器 / 预设 / 撤销）时同步内部 HSV 和 HEX。
+    useEffect(() => {
+      if (value === lastEmittedRef.current) return;
+      lastEmittedRef.current = value;
+      const rgb = hexToRgb(value);
+      const next = rgbToHsv(rgb.r, rgb.g, rgb.b);
+      hsvRef.current = next;
+      setHsv(next);
+      setHexText(value);
+    }, [value]);
+
+    useEffect(() => {
+      if (disabled && open) setOpen(false);
+    }, [disabled, open]);
+
+    // 打开时读取当前值并定位弹层（fixed 定位，避免被卡片的 overflow:hidden 裁切）。
+    const openPicker = () => {
+      if (open) {
+        setOpen(false);
+        return;
+      }
+      const btn = advRef.current;
+      if (btn && typeof btn.getBoundingClientRect === "function" && typeof window !== "undefined") {
+        const r = btn.getBoundingClientRect();
+        const pw = 212;
+        const ph = 272;
+        const vw = window.innerWidth || 1024;
+        const vh = window.innerHeight || 768;
+        const left = Math.max(8, Math.min(vw - pw - 8, r.right - pw));
+        const top = Math.max(8, Math.min(vh - ph - 8, r.bottom + 8));
+        setPopPos({ left, top });
+      }
+      const rgb = hexToRgb(value);
+      const next = rgbToHsv(rgb.r, rgb.g, rgb.b);
+      hsvRef.current = next;
+      setHsv(next);
+      setHexText(value);
+      lastEmittedRef.current = value;
+      setOpen(true);
+    };
+
+    useEffect(() => {
+      if (!open) return;
+      const onDoc = (e) => {
+        const root = rootRef.current;
+        if (root && e.target && root.contains(e.target)) return;
+        setOpen(false);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          setOpen(false);
+          if (advRef.current && typeof advRef.current.focus === "function") advRef.current.focus();
+        }
+      };
+      const onScroll = () => setOpen(false);
+      document.addEventListener("pointerdown", onDoc, true);
+      document.addEventListener("keydown", onKey);
+      window.addEventListener("scroll", onScroll, true);
+      window.addEventListener("resize", onScroll);
+      return () => {
+        document.removeEventListener("pointerdown", onDoc, true);
+        document.removeEventListener("keydown", onKey);
+        window.removeEventListener("scroll", onScroll, true);
+        window.removeEventListener("resize", onScroll);
+      };
+    }, [open]);
+
+    const emitHsv = (h, s, v) => {
+      const hh = ((h % 360) + 360) % 360;
+      const ss = Math.max(0, Math.min(100, s));
+      const vv = Math.max(0, Math.min(100, v));
+      const hex = hsvToHex(hh, ss, vv);
+      const next = { h: hh, s: ss, v: vv };
+      hsvRef.current = next;
+      setHsv(next);
+      setHexText(hex);
+      if (hex !== lastEmittedRef.current) {
+        lastEmittedRef.current = hex;
+        props.onChange(hex);
+      }
+    };
+
+    const updateFromEvent = (mode, e) => {
+      const cur = hsvRef.current;
+      if (mode === "hue") {
+        const wheel = wheelRef.current;
+        if (!wheel) return;
+        const r = wheel.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const dx = e.clientX - (r.left + r.width / 2);
+        const dy = e.clientY - (r.top + r.height / 2);
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        deg = ((deg % 360) + 360) % 360;
+        emitHsv(deg, cur.s, cur.v);
+      } else {
+        const sv = svRef.current;
+        if (!sv) return;
+        const r = sv.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        const y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+        emitHsv(cur.h, x * 100, (1 - y) * 100);
+      }
+    };
+
+    const onHexChange = (raw) => {
+      setHexText(raw);
+      const v = String(raw || "").trim().toLowerCase();
+      const candidate = v.startsWith("#") ? v : `#${v}`;
+      if (HEX_COLOR_RE.test(candidate)) {
+        const prev = lastEmittedRef.current;
+        lastEmittedRef.current = candidate;
+        const rgb = hexToRgb(candidate);
+        const next = rgbToHsv(rgb.r, rgb.g, rgb.b);
+        hsvRef.current = next;
+        setHsv(next);
+        if (candidate !== prev) props.onChange(candidate);
+      }
+    };
+
+    const applyColor = (inputValue) => {
+      const v = normalizeHexColor(inputValue, null);
+      if (!v) return;
+      const prev = lastEmittedRef.current;
+      lastEmittedRef.current = v;
+      const rgb = hexToRgb(v);
+      const next = rgbToHsv(rgb.r, rgb.g, rgb.b);
+      hsvRef.current = next;
+      setHsv(next);
+      setHexText(v);
+      if (v !== prev) props.onChange(v);
+    };
+
+    return h(
+      "div",
+      { ref: rootRef, className: "tub-color-field" },
+      h("span", { className: "tub-color-lbl" }, lbl),
+      h(
+        "span",
+        { className: "tub-color-ctl" },
+        h("input", {
+          type: "color",
+          className: "tub-color-input",
+          value,
+          disabled,
+          "aria-label": lbl,
+          onInput: (e) => applyColor(e.target.value),
+          onChange: (e) => applyColor(e.target.value),
+        }),
+        h("code", { className: "tub-color-hex" }, value),
+        h(
+          "button",
+          {
+            ref: advRef,
+            type: "button",
+            className: "tub-color-adv" + (open ? " is-open" : ""),
+            disabled,
+            "aria-label": `高级取色：${lbl}`,
+            "aria-haspopup": "dialog",
+            "aria-expanded": open,
+            title: "高级取色（色相环）",
+            onClick: openPicker,
+          },
+          "调色",
+        ),
+      ),
+      open && !disabled
+        ? h(
+            "div",
+            {
+              className: "tub-color-pop",
+              role: "dialog",
+              "aria-label": `${lbl}高级取色`,
+              style: popPos ? { left: `${popPos.left}px`, top: `${popPos.top}px` } : undefined,
+            },
+            h(
+              "div",
+              {
+                ref: wheelRef,
+                className: "tub-cwheel",
+                "aria-hidden": "true",
+                onPointerDown: (e) => {
+                  const target = e.target;
+                  const mode =
+                    target && typeof target.closest === "function" && target.closest(".tub-cwheel-sv") ? "sv" : "hue";
+                  dragRef.current = mode;
+                  try {
+                    if (typeof e.currentTarget.setPointerCapture === "function") e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    /* 忽略 */
+                  }
+                  updateFromEvent(mode, e);
+                },
+                onPointerMove: (e) => {
+                  if (dragRef.current) updateFromEvent(dragRef.current, e);
+                },
+                onPointerUp: (e) => {
+                  dragRef.current = null;
+                  try {
+                    if (typeof e.currentTarget.releasePointerCapture === "function") e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    /* 忽略 */
+                  }
+                },
+                onPointerCancel: () => {
+                  dragRef.current = null;
+                },
+              },
+              h("span", {
+                className: "tub-cwheel-hue-knob",
+                style: {
+                  transform: `rotate(${hsv.h}deg) translateY(-59px)`,
+                  backgroundColor: `hsl(${hsv.h} 100% 50%)`,
+                },
+              }),
+              h(
+                "span",
+                {
+                  ref: svRef,
+                  className: "tub-cwheel-sv",
+                  style: {
+                    backgroundColor: `hsl(${hsv.h} 100% 50%)`,
+                    backgroundImage:
+                      "linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent)",
+                  },
+                },
+                h("span", {
+                  className: "tub-cwheel-sv-dot",
+                  style: { left: `${hsv.s}%`, top: `${100 - hsv.v}%` },
+                }),
+              ),
+            ),
+            h(
+              "label",
+              { className: "tub-cwheel-hex" },
+              h("span", null, "HEX"),
+              h("input", {
+                type: "text",
+                className: "tub-cwheel-hex-input",
+                value: hexText,
+                maxLength: 7,
+                spellCheck: false,
+                autoComplete: "off",
+                "aria-label": `${lbl} HEX 颜色`,
+                onInput: (e) => onHexChange(e.target.value),
+                onChange: (e) => onHexChange(e.target.value),
+                onBlur: () => setHexText(value),
+              }),
+            ),
+          )
+        : null,
     );
   }
 
@@ -1959,8 +2620,63 @@ function makeComponents(ctx, monitor) {
     const state = props.state;
     const view = props.view;
     const nowMs = props.nowMs;
+    const privacy = !!props.privacy;
     const popRef = useRef(null);
+    const providerListRef = useRef(null);
+    const providerTopsRef = useRef(null);
     const [pos, setPos] = useState(() => computePopoverPos(anchorRef.current));
+    const [refreshDone, setRefreshDone] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const copyTimerRef = useRef(0);
+    const wasRefreshingRef = useRef(false);
+
+    useEffect(
+      () => () => {
+        clearTimeout(copyTimerRef.current);
+      },
+      [],
+    );
+
+    const summaryText = (() => {
+      const parts = [`今日 ${fmtTokens(view.todaySum.tokens)} tokens`];
+      if (view.todaySum.hasCost) parts.push(`≈ ${fmtUsd(view.todaySum.cost)}`);
+      const winText = (label, w) => `${label} 余 ${w ? fmtPct(remainingPercent(w)) : "—"}`;
+      parts.push(winText("5h", view.session), winText("本周", view.weekly), winText("本月", view.monthly));
+      return `Token 用量摘要：${parts.join(" · ")}`;
+    })();
+
+    const copySummary = () => {
+      const text = summaryText;
+      const done = () => {
+        setCopied(true);
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 1300);
+      };
+      try {
+        if (
+          typeof navigator !== "undefined" &&
+          navigator.clipboard &&
+          typeof navigator.clipboard.writeText === "function"
+        ) {
+          navigator.clipboard.writeText(text).then(done, () => fallbackCopyText(text, done));
+          return;
+        }
+      } catch {
+        /* fall through */
+      }
+      fallbackCopyText(text, done);
+    };
+
+    // 刷新结束后的短暂对勾确认（参考 DawnUI download-ring）。
+    useEffect(() => {
+      const was = wasRefreshingRef.current;
+      wasRefreshingRef.current = !!state.refreshing;
+      if (was && !state.refreshing) {
+        setRefreshDone(true);
+        const timer = setTimeout(() => setRefreshDone(false), 950);
+        return () => clearTimeout(timer);
+      }
+    }, [state.refreshing]);
 
     useIsoLayoutEffect(() => {
       const update = () => setPos(computePopoverPos(anchorRef.current));
@@ -2056,7 +2772,7 @@ function makeComponents(ctx, monitor) {
                         strokeLinecap: "round",
                         strokeLinejoin: "round",
                       },
-                      h("path", { d: "M5 12.5l4.2 4.2L19 7" }),
+                      h("path", { d: "M5 12.5l4.2 4.2L19 7", pathLength: 1 }),
                     )
                   : null,
               ),
@@ -2069,7 +2785,7 @@ function makeComponents(ctx, monitor) {
 
     if (ccQuota) {
       if (ccSelected) {
-        blocks.push(h(ProviderCard, { key: "ccswitch", p: ccQuota, nowMs }));
+        blocks.push(h(ProviderCard, { key: "ccswitch", p: ccQuota, nowMs, privacy }));
         if (cc.error) {
           blocks.push(
             h("div", { key: "cc-err", className: "tub-note tub-note-err" }, `CC Switch 配额刷新失败：${cc.error}（显示的是上次数据）`),
@@ -2105,7 +2821,7 @@ function makeComponents(ctx, monitor) {
           ),
         );
       } else if (visibleHostProviders.length > 0) {
-        for (const p of visibleHostProviders) blocks.push(h(ProviderCard, { key: p.id, p, nowMs }));
+        for (const p of visibleHostProviders) blocks.push(h(ProviderCard, { key: p.id, p, nowMs, privacy }));
         if (limits.error) {
           blocks.push(
             h("div", { key: "host-err", className: "tub-note tub-note-err" }, `官方限额刷新失败：${limits.error}（显示的是上次数据）`),
@@ -2147,8 +2863,39 @@ function makeComponents(ctx, monitor) {
     }
 
     const limitsBody = blocks.length
-      ? h("div", { className: "tub-providers" }, blocks)
+      ? h("div", { ref: providerListRef, className: "tub-providers" }, blocks)
       : h("div", { className: "tub-empty" }, "暂无可读取的限额数据。");
+
+    // 供应商卡片切换时只让受影响的卡片入场/让位，其余卡片平滑滑到新位置（参考 DawnUI mode-switch / sort）。
+    const providerSig =
+      (ccQuota ? `cc:${ccQuota.id}` : "cc:-") +
+      "|" +
+      providers.map((p) => `${isShown(p.id) ? "+" : "-"}${p.id}`).join(",") +
+      "|" +
+      (limits.consentBlocked ? "1" : "0") +
+      "|" +
+      limits.phase;
+    useIsoLayoutEffect(() => {
+      const root = providerListRef.current;
+      if (!root) return;
+      const nodes = root.querySelectorAll("[data-provider-id]");
+      const next = new Map();
+      nodes.forEach((node) => {
+        const id = node.getAttribute("data-provider-id");
+        const top = node.getBoundingClientRect().top;
+        next.set(id, top);
+        const prevTop = providerTopsRef.current && providerTopsRef.current.get(id);
+        if (prevTop == null) return;
+        const dy = prevTop - top;
+        if (Math.abs(dy) < 1) return;
+        motionAnimate(
+          node,
+          [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
+          { duration: 300, easing: MOTION_EASE.outExpo },
+        );
+      });
+      providerTopsRef.current = next;
+    }, [providerSig]);
 
     const footLeft = usage.scannedAt
       ? `用量来自本机 CLI 日志，不上传 · 扫描于 ${fmtAgo(nowMs - usage.scannedAt)}`
@@ -2164,7 +2911,7 @@ function makeComponents(ctx, monitor) {
       "div",
       {
         ref: popRef,
-        className: "tub-root tub-pop" + (glassClass ? " " + glassClass : ""),
+        className: "tub-root tub-pop" + (glassClass ? " " + glassClass : "") + (privacy ? " tub-privacy" : ""),
         role: "dialog",
         "aria-label": "Token 用量详情",
         tabIndex: -1,
@@ -2195,19 +2942,96 @@ function makeComponents(ctx, monitor) {
               ? "正在扫描本机日志…"
               : usage.phase === "loading" && !usage.rows.length
                 ? "正在读取本机用量…"
-                : `今日 ${fmtTokens(view.todaySum.tokens)} · 本周 ${fmtTokens(view.weekSum.tokens)} tokens`,
+                : privacy
+                  ? "今日 •• · 本周 •• tokens"
+                  : `今日 ${fmtTokens(view.todaySum.tokens)} · 本周 ${fmtTokens(view.weekSum.tokens)} tokens`,
           ),
         ),
         h(
           "button",
           {
             type: "button",
-            className: "tub-btn",
+            className: "tub-icon-btn tub-privacy-btn" + (privacy ? " is-on" : ""),
+            title: privacy ? "显示数值" : "隐藏数值（方便截图）",
+            "aria-label": privacy ? "显示数值" : "隐藏数值",
+            "aria-pressed": privacy,
+            onClick: props.onTogglePrivacy,
+          },
+          h(EyeIcon, { off: privacy }),
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "tub-icon-btn tub-copy-btn" + (copied ? " is-copied" : ""),
+            title: copied ? "已复制用量摘要" : "复制用量摘要",
+            "aria-label": copied ? "已复制用量摘要" : "复制用量摘要",
+            onClick: copySummary,
+          },
+          h(CopyIcon, { done: copied }),
+          copied ? h("span", { className: "tub-sr", role: "status" }, "已复制用量摘要") : null,
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "tub-btn tub-btn-refresh" + (state.refreshing ? " is-busy" : ""),
             disabled: state.refreshing,
             title: "重新读取用量并刷新限额",
             onClick: props.onRefresh,
           },
-          state.refreshing ? "刷新中…" : "刷新",
+          state.refreshing
+            ? h(
+                "svg",
+                {
+                  className: "tub-refresh-ico tub-refresh-ring",
+                  width: 12,
+                  height: 12,
+                  viewBox: "0 0 24 24",
+                  fill: "none",
+                  stroke: "currentColor",
+                  strokeWidth: 2.6,
+                  strokeLinecap: "round",
+                  "aria-hidden": "true",
+                },
+                h("circle", { cx: 12, cy: 12, r: 8, strokeOpacity: 0.28 }),
+                h("path", { d: "M20 12a8 8 0 0 0-8-8" }),
+              )
+            : refreshDone
+              ? h(
+                  "svg",
+                  {
+                    className: "tub-refresh-ico tub-refresh-done",
+                    width: 12,
+                    height: 12,
+                    viewBox: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    strokeWidth: 2.6,
+                    strokeLinecap: "round",
+                    strokeLinejoin: "round",
+                    "aria-hidden": "true",
+                  },
+                  h("path", { d: "M5 12.5l4.2 4.2L19 7", pathLength: 1 }),
+                )
+              : h(
+                  "svg",
+                  {
+                    className: "tub-refresh-ico",
+                    width: 12,
+                    height: 12,
+                    viewBox: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    strokeWidth: 2.2,
+                    strokeLinecap: "round",
+                    strokeLinejoin: "round",
+                    "aria-hidden": "true",
+                  },
+                  h("path", { d: "M21 12a9 9 0 1 1-2.64-6.36" }),
+                  h("path", { d: "M21 3v6h-6" }),
+                ),
+          state.refreshing ? "刷新中…" : refreshDone ? "已刷新" : "刷新",
         ),
         h(
           "button",
@@ -2233,6 +3057,7 @@ function makeComponents(ctx, monitor) {
                 sum: view.todaySum,
                 today: view.today,
                 usage,
+                privacy,
                 onRetry: props.onRetryUsage,
               }),
             limits: () =>
@@ -2244,6 +3069,7 @@ function makeComponents(ctx, monitor) {
                 today: view.today,
                 weekSum: view.weekSum,
                 order: state.daysOrder,
+                privacy,
               }),
           };
           const nodes = modCfg.order.filter((id) => !hidden.has(id)).map((id) => renderers[id]());
@@ -2334,6 +3160,25 @@ function makeComponents(ctx, monitor) {
   function SettingsSection() {
     const [snap, setSnap] = useState(() => monitor.getState());
     const [scopeTab, setScopeTab] = useState("bar");
+    const flipRootRef = useRef(null);
+    const flipTopsRef = useRef(null);
+    const toastTimerRef = useRef(0);
+    const [toast, setToast] = useState(null);
+
+    const showUndo = (message, undo) => {
+      const id = Date.now() + Math.random();
+      setToast({ id, message, undo });
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => {
+        setToast((cur) => (cur && cur.id === id ? null : cur));
+      }, 4500);
+    };
+    useEffect(
+      () => () => {
+        clearTimeout(toastTimerRef.current);
+      },
+      [],
+    );
     useEffect(() => {
       const unsubscribe = monitor.subscribe(() => setSnap(monitor.getState()));
       setSnap(monitor.getState());
@@ -2357,6 +3202,164 @@ function makeComponents(ctx, monitor) {
     const barSegmentDefs = barSegments.order
       .map((id) => BAR_SEGMENT_DEFS.find((d) => d.id === id))
       .filter(Boolean);
+    const barOrderKey = barSegments.order.join(",");
+    const detailOrderKey = detailModules.order.join(",");
+
+    // anime.js 风格 FLIP：排序后让行从旧位置平滑滑到新位置（jsdom 等无布局环境自动跳过）。
+    useIsoLayoutEffect(() => {
+      const root = flipRootRef.current;
+      if (!root) return;
+      const nodes = root.querySelectorAll("[data-flip-id]");
+      const next = new Map();
+      nodes.forEach((node) => {
+        const id = node.getAttribute("data-flip-id");
+        const top = node.getBoundingClientRect().top;
+        next.set(id, top);
+        const prevTop = flipTopsRef.current && flipTopsRef.current.get(id);
+        if (prevTop == null) return;
+        const dy = prevTop - top;
+        if (Math.abs(dy) < 1) return;
+        motionAnimate(
+          node,
+          [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
+          { duration: 300, easing: MOTION_EASE.outExpo },
+        );
+      });
+      flipTopsRef.current = next;
+    }, [barOrderKey, detailOrderKey]);
+
+    const [dragRow, setDragRow] = useState(null);
+    const [dropRow, setDropRow] = useState(null);
+    const dragCleanupRef = useRef(null);
+    useEffect(
+      () => () => {
+        if (dragCleanupRef.current) dragCleanupRef.current();
+      },
+      [],
+    );
+
+    // 指针拖拽排序（参考 DawnUI sort）：不依赖 HTML5 DnD，避免 WebView 里出现「添加」光标或无法放下。
+    const startRowDrag = (kind, id, e) => {
+      if (e.button != null && e.button !== 0) return;
+      if (dragCleanupRef.current) return;
+      const root = flipRootRef.current;
+      if (!root) return;
+      e.preventDefault();
+      const cur = kind === "bar" ? normalizeBarSegments(snap.barSegments) : normalizeDetailModules(snap.detailModules);
+      const rows = Array.from(root.querySelectorAll(`[data-flip-id^="${kind}:"]`))
+        .map((node) => {
+          const rect = node.getBoundingClientRect();
+          const rid = node.getAttribute(kind === "bar" ? "data-bar-seg" : "data-module");
+          return { id: rid, top: rect.top, bottom: rect.bottom };
+        })
+        .filter((r) => r.id);
+      if (rows.length < 2) return;
+      const rowNode = root.querySelector(`[data-flip-id="${kind}:${id}"]`);
+      const labelNode = rowNode && rowNode.querySelector(".tub-set-title");
+      const ghost = document.createElement("div");
+      ghost.className = "tub-root tub-drag-ghost";
+      ghost.textContent = labelNode ? labelNode.textContent : "";
+      ghost.style.transform = `translate(${(e.clientX || 0) + 12}px, ${(e.clientY || 0) - 18}px)`;
+      document.body.appendChild(ghost);
+      document.documentElement.classList.add("tub-dragging");
+      setDragRow({ kind, id });
+      setDropRow(null);
+
+      const st = { kind, id, rows, cur, targetId: null, after: false, lastKey: "" };
+      const captureNode = e.currentTarget && typeof e.currentTarget.setPointerCapture === "function" ? e.currentTarget : null;
+      const pointerId = e.pointerId;
+      try {
+        if (captureNode && pointerId != null) captureNode.setPointerCapture(pointerId);
+      } catch {
+        /* 忽略 */
+      }
+
+      const onMove = (ev) => {
+        if (ev.cancelable) ev.preventDefault();
+        ghost.style.transform = `translate(${(ev.clientX || 0) + 12}px, ${(ev.clientY || 0) - 18}px)`;
+        const y = Number(ev.clientY) || 0;
+        let target = null;
+        let after = false;
+        for (const r of rows) {
+          if (r.id === id) continue;
+          if (y >= r.top && y <= r.bottom) {
+            target = r;
+            after = y > r.top + (r.bottom - r.top) / 2;
+            break;
+          }
+        }
+        if (!target) {
+          const others = rows.filter((r) => r.id !== id);
+          if (others.length) {
+            if (y < others[0].top) {
+              target = others[0];
+              after = false;
+            } else if (y > others[others.length - 1].bottom) {
+              target = others[others.length - 1];
+              after = true;
+            }
+          }
+        }
+        const nextKey = target ? `${target.id}:${after ? "a" : "b"}` : "";
+        if (nextKey !== st.lastKey) {
+          st.lastKey = nextKey;
+          st.targetId = target ? target.id : null;
+          st.after = after;
+          setDropRow(target ? { kind, id: target.id, after } : null);
+        }
+      };
+
+      const onUp = () => {
+        const targetId = st.targetId;
+        const after = st.after;
+        cleanup();
+        if (!targetId || targetId === id) return;
+        const order = st.cur.order.filter((x) => x !== id);
+        const ti = order.indexOf(targetId);
+        if (ti < 0) return;
+        order.splice(after ? ti + 1 : ti, 0, id);
+        if (order.join() === st.cur.order.join()) return;
+        if (kind === "bar") monitor.setBarSegments({ ...st.cur, order });
+        else monitor.setDetailModules({ ...st.cur, order });
+      };
+
+      const usesPointer =
+        typeof window !== "undefined" && typeof window.PointerEvent !== "undefined";
+      const moveEvent = usesPointer ? "pointermove" : "mousemove";
+      const upEvent = usesPointer ? "pointerup" : "mouseup";
+      const cancelEvent = usesPointer ? "pointercancel" : null;
+      const cleanup = () => {
+        window.removeEventListener(moveEvent, onMove);
+        window.removeEventListener(upEvent, onUp);
+        if (cancelEvent) window.removeEventListener(cancelEvent, onUp);
+        if (ghost.parentNode) ghost.parentNode.removeChild(ghost);
+        try {
+          if (captureNode && pointerId != null && typeof captureNode.releasePointerCapture === "function") {
+            captureNode.releasePointerCapture(pointerId);
+          }
+        } catch {
+          /* 忽略 */
+        }
+        document.documentElement.classList.remove("tub-dragging");
+        dragCleanupRef.current = null;
+        setDragRow(null);
+        setDropRow(null);
+      };
+      dragCleanupRef.current = cleanup;
+      window.addEventListener(moveEvent, onMove, { passive: false });
+      window.addEventListener(upEvent, onUp);
+      if (cancelEvent) window.addEventListener(cancelEvent, onUp);
+    };
+    const dragHandleProps = (kind, id) => ({
+      onPointerDown: (e) => startRowDrag(kind, id, e),
+      onMouseDown: (e) => {
+        // 老 WebView 没有 PointerEvent 时回退到 mouse 事件
+        if (typeof window !== "undefined" && typeof window.PointerEvent !== "undefined") return;
+        startRowDrag(kind, id, e);
+      },
+    });
+    const rowDragProps = () => ({});
+
     const levels = [
       { id: "clear", label: "清透", hint: "更通透、模糊更小，背后需要内容衬托" },
       { id: "standard", label: "标准", hint: "磨砂模糊，可读性优先" },
@@ -2371,29 +3374,18 @@ function makeComponents(ctx, monitor) {
     ];
     const scopeSuffix = sync ? "" : `（${scopeLabel}）`;
     const colorField = (label, key, value) =>
-      h(
-        "label",
-        { key, className: "tub-color-field" },
-        h("span", { className: "tub-color-lbl" }, label),
-        h(
-          "span",
-          { className: "tub-color-ctl" },
-          h("input", {
-            type: "color",
-            className: "tub-color-input",
-            value,
-            disabled: !glassOn,
-            "aria-label": label,
-            onInput: (e) => monitor.setGlassColor({ [key]: e.target.value }, scope),
-            onChange: (e) => monitor.setGlassColor({ [key]: e.target.value }, scope),
-          }),
-          h("code", { className: "tub-color-hex" }, value),
-        ),
-      );
+      h(ColorField, {
+        key,
+        label,
+        fieldKey: key,
+        value,
+        disabled: !glassOn,
+        onChange: (hex) => monitor.setGlassColor({ [key]: hex }, scope),
+      });
 
     return h(
       "div",
-      { className: "tub-root tub-settings" },
+      { ref: flipRootRef, className: "tub-root tub-settings" },
       h(
         "section",
         { className: "tub-set-card" },
@@ -2694,7 +3686,7 @@ function makeComponents(ctx, monitor) {
             h(
               "div",
               { className: "tub-set-desc" },
-              "调整底栏芯片里各段的顺序；用右侧开关隐藏或显示。顺序与开关都会记住（全部隐藏时只保留图标，仍可点击打开详情）。",
+              "调整底栏芯片里各段的顺序（拖动左侧手柄或用 ↑/↓）；用右侧开关隐藏或显示。顺序与开关都会记住（全部隐藏时只保留图标，仍可点击打开详情）。",
             ),
           ),
           h(
@@ -2703,7 +3695,11 @@ function makeComponents(ctx, monitor) {
               type: "button",
               className: "tub-btn tub-btn-sm",
               title: "恢复默认顺序并显示全部底栏段",
-              onClick: () => monitor.resetBarSegments(),
+              onClick: () => {
+                const prev = normalizeBarSegments(snap.barSegments);
+                monitor.resetBarSegments();
+                showUndo("底栏显示已恢复默认", () => monitor.setBarSegments(prev));
+              },
             },
             "恢复默认",
           ),
@@ -2716,12 +3712,32 @@ function makeComponents(ctx, monitor) {
             "div",
             {
               key: def.id,
-              className: "tub-set-row tub-module-row" + (hidden ? " is-hidden" : ""),
+              className:
+                "tub-set-row tub-module-row" +
+                (hidden ? " is-hidden" : "") +
+                (dragRow && dragRow.kind === "bar" && dragRow.id === def.id ? " is-dragging" : "") +
+                (dropRow && dropRow.kind === "bar" && dropRow.id === def.id
+                  ? dropRow.after
+                    ? " is-drop-after"
+                    : " is-drop-before"
+                  : ""),
               "data-bar-seg": def.id,
+              "data-flip-id": `bar:${def.id}`,
+              ...rowDragProps("bar", def.id),
             },
             h(
               "div",
               { className: "tub-module-main" },
+              h(
+                "span",
+                {
+                  className: "tub-drag-handle",
+                  "aria-hidden": "true",
+                  title: "拖动排序",
+                  ...dragHandleProps("bar", def.id),
+                },
+                "⋮⋮",
+              ),
               h("span", { className: "tub-module-index", "aria-hidden": "true" }, String(idx + 1)),
               h(
                 "div",
@@ -2766,7 +3782,14 @@ function makeComponents(ctx, monitor) {
                   "aria-label": `${def.label} 显示`,
                   className: "tub-switch" + (!hidden ? " is-on" : ""),
                   title: hidden ? "点击显示该段" : "点击隐藏该段",
-                  onClick: () => monitor.toggleBarSegment(def.id),
+                  onClick: () => {
+                    const prev = normalizeBarSegments(snap.barSegments);
+                    monitor.toggleBarSegment(def.id);
+                    showUndo(
+                      hidden ? `已显示「${def.label}」` : `已隐藏「${def.label}」`,
+                      () => monitor.setBarSegments(prev),
+                    );
+                  },
                 },
                 h("span", { className: "tub-switch-thumb", "aria-hidden": "true" }),
               ),
@@ -2787,7 +3810,7 @@ function makeComponents(ctx, monitor) {
             h(
               "div",
               { className: "tub-set-desc" },
-              "调整点击底栏后详情弹层里各模块的顺序；用右侧开关隐藏或显示模块。顺序与开关都会记住。",
+              "调整点击底栏后详情弹层里各模块的顺序（拖动左侧手柄或用 ↑/↓）；用右侧开关隐藏或显示模块。顺序与开关都会记住。",
             ),
           ),
           h(
@@ -2796,7 +3819,11 @@ function makeComponents(ctx, monitor) {
               type: "button",
               className: "tub-btn tub-btn-sm",
               title: "恢复默认顺序并显示全部模块",
-              onClick: () => monitor.resetDetailModules(),
+              onClick: () => {
+                const prev = normalizeDetailModules(snap.detailModules);
+                monitor.resetDetailModules();
+                showUndo("详情模块已恢复默认", () => monitor.setDetailModules(prev));
+              },
             },
             "恢复默认",
           ),
@@ -2809,12 +3836,32 @@ function makeComponents(ctx, monitor) {
             "div",
             {
               key: def.id,
-              className: "tub-set-row tub-module-row" + (hidden ? " is-hidden" : ""),
+              className:
+                "tub-set-row tub-module-row" +
+                (hidden ? " is-hidden" : "") +
+                (dragRow && dragRow.kind === "detail" && dragRow.id === def.id ? " is-dragging" : "") +
+                (dropRow && dropRow.kind === "detail" && dropRow.id === def.id
+                  ? dropRow.after
+                    ? " is-drop-after"
+                    : " is-drop-before"
+                  : ""),
               "data-module": def.id,
+              "data-flip-id": `detail:${def.id}`,
+              ...rowDragProps("detail", def.id),
             },
             h(
               "div",
               { className: "tub-module-main" },
+              h(
+                "span",
+                {
+                  className: "tub-drag-handle",
+                  "aria-hidden": "true",
+                  title: "拖动排序",
+                  ...dragHandleProps("detail", def.id),
+                },
+                "⋮⋮",
+              ),
               h("span", { className: "tub-module-index", "aria-hidden": "true" }, String(idx + 1)),
               h(
                 "div",
@@ -2859,7 +3906,14 @@ function makeComponents(ctx, monitor) {
                   "aria-label": `${def.label} 显示`,
                   className: "tub-switch" + (!hidden ? " is-on" : ""),
                   title: hidden ? "点击显示该模块" : "点击隐藏该模块",
-                  onClick: () => monitor.toggleDetailModule(def.id),
+                  onClick: () => {
+                    const prev = normalizeDetailModules(snap.detailModules);
+                    monitor.toggleDetailModule(def.id);
+                    showUndo(
+                      hidden ? `已显示「${def.label}」` : `已隐藏「${def.label}」`,
+                      () => monitor.setDetailModules(prev),
+                    );
+                  },
                 },
                 h("span", { className: "tub-switch-thumb", "aria-hidden": "true" }),
               ),
@@ -2898,6 +3952,34 @@ function makeComponents(ctx, monitor) {
           ),
         ),
       ),
+      toast
+        ? h(
+            "div",
+            {
+              key: toast.id,
+              className: "tub-toast",
+              role: "status",
+              "aria-live": "polite",
+            },
+            h("span", { className: "tub-toast-msg" }, toast.message),
+            toast.undo
+              ? h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "tub-toast-btn",
+                    onClick: () => {
+                      const undo = toast.undo;
+                      clearTimeout(toastTimerRef.current);
+                      setToast(null);
+                      if (undo) undo();
+                    },
+                  },
+                  "撤销",
+                )
+              : null,
+          )
+        : null,
     );
   }
 
@@ -2905,6 +3987,7 @@ function makeComponents(ctx, monitor) {
     const [snap, setSnap] = useState(() => monitor.getState());
     const [open, setOpen] = useState(false);
     const [nowMs, setNowMs] = useState(() => Date.now());
+    const [privacy, setPrivacy] = useState(false);
     const anchorRef = useRef(null);
 
     useEffect(() => {
@@ -2918,6 +4001,23 @@ function makeComponents(ctx, monitor) {
       const timer = setInterval(() => setNowMs(Date.now()), 30_000);
       return () => clearInterval(timer);
     }, []);
+
+    // 刷新完成时轻微弹一下芯片（anime.js 风格 outBack）；减少动态效果时不执行。
+    const wasRefreshing = useRef(false);
+    useEffect(() => {
+      if (wasRefreshing.current && !snap.refreshing) {
+        motionAnimate(
+          anchorRef.current,
+          [
+            { transform: "scale(1)" },
+            { transform: "scale(1.045)", offset: 0.45 },
+            { transform: "scale(1)" },
+          ],
+          { duration: 360, easing: MOTION_EASE.outBack },
+        );
+      }
+      wasRefreshing.current = !!snap.refreshing;
+    }, [snap.refreshing]);
 
     const usage = snap.usage;
     const limits = snap.limits;
@@ -2961,10 +4061,18 @@ function makeComponents(ctx, monitor) {
     ];
     const renderLimitSegment = (id, label, w) => {
       const pct = w ? fmtPct(remainingPercent(w)) : limitsPending ? "…" : "—";
+      const shownPct = w && privacy ? "••" : pct;
       const level = w ? levelOf(Number(w.usedPercent) || 0) : null;
       const seg = [h("span", { key: "lbl", className: "tub-lbl" }, label)];
       if (w) seg.push(h("span", { key: "rem", className: "tub-rem" }, "余"));
-      seg.push(h("b", { key: "val", className: "tub-num" + (level ? ` is-${level}` : "") + (!w ? " is-empty" : "") }, pct));
+      seg.push(
+        h(RollingText, {
+          as: "b",
+          key: "val",
+          className: "tub-num" + (level ? ` is-${level}` : "") + (!w ? " is-empty" : ""),
+          text: shownPct,
+        }),
+      );
       return h("span", { key: `seg-${id}`, className: "tub-seg", "data-bar-seg": id }, seg);
     };
     const segmentRenderers = {
@@ -2973,7 +4081,12 @@ function makeComponents(ctx, monitor) {
           "span",
           { key: "seg-today", className: "tub-seg", "data-bar-seg": "today" },
           h("span", { key: "lbl", className: "tub-lbl" }, "今日"),
-          h("b", { key: "val", className: "tub-num" + (usageLoading || usageFailed ? " is-empty" : "") }, todayText),
+          h(RollingText, {
+            as: "b",
+            key: "val",
+            className: "tub-num" + (usageLoading || usageFailed ? " is-empty" : ""),
+            text: privacy && !usageLoading && !usageFailed ? "••" : todayText,
+          }),
         ),
       session: () => renderLimitSegment("session", "5h", view.session),
       weekly: () => renderLimitSegment("weekly", "本周", view.weekly),
@@ -2997,6 +4110,30 @@ function makeComponents(ctx, monitor) {
         anchorRef.current.focus();
       }
     };
+
+    // 底栏限额越线提醒：等级变化时让对应段弹一下（首次加载不触发）。
+    const prevLevelsRef = useRef(null);
+    useEffect(() => {
+      const lvOf = (w) => (w ? levelOf(Number(w.usedPercent) || 0) || "ok" : "none");
+      const next = { session: lvOf(view.session), weekly: lvOf(view.weekly), monthly: lvOf(view.monthly) };
+      const prev = prevLevelsRef.current;
+      prevLevelsRef.current = next;
+      if (!prev) return;
+      for (const id of ["session", "weekly", "monthly"]) {
+        if (prev[id] === "none" || next[id] === "none" || prev[id] === next[id]) continue;
+        const node = anchorRef.current && anchorRef.current.querySelector(`[data-bar-seg="${id}"]`);
+        if (!node) continue;
+        motionAnimate(
+          node,
+          [
+            { transform: "scale(1)" },
+            { transform: "scale(1.14)", offset: 0.42 },
+            { transform: "scale(1)" },
+          ],
+          { duration: 520, easing: MOTION_EASE.outBack },
+        );
+      }
+    }, [view.session, view.weekly, view.monthly]);
 
     const glassClass = glassOn ? `tub-glass tub-glass-${barGlass.level}` : "";
     const tint = glassTintPair(barGlass.color);
@@ -3024,7 +4161,7 @@ function makeComponents(ctx, monitor) {
           "aria-haspopup": "dialog",
           "aria-expanded": open,
           "aria-label": "Token 用量与限额",
-          title: buildChipTitle(view, snap, nowMs),
+          title: privacy ? "Token 用量与限额（数值已隐藏）" : buildChipTitle(view, snap, nowMs),
           onClick: toggle,
         },
         chipChildren,
@@ -3036,6 +4173,8 @@ function makeComponents(ctx, monitor) {
             state: snap,
             view,
             nowMs,
+            privacy,
+            onTogglePrivacy: () => setPrivacy((v) => !v),
             onRefresh: () => {
               monitor.refreshAll().catch(() => {});
               setNowMs(Date.now());

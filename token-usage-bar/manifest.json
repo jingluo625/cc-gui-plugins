@@ -1,9 +1,9 @@
 {
   "id": "token-usage-bar",
   "name": "Token 用量底栏",
-  "version": "1.16.0",
+  "version": "1.19.0",
   "tier": "js",
-  "description": "底栏显示今日 token 与 5h / 本周 / 本月剩余限额；底栏各段与详情各模块均可自由排序或隐藏；液态玻璃主题按 Apple HIG / Liquid Glass 规范打磨（分层、克制用色、无障碍状态、桌面控件尺寸与对比度），可自定义纯色 / 渐变并选择渐变预设。支持 macOS / Windows。",
+  "description": "底栏显示今日 token 与 5h / 本周 / 本月剩余限额；底栏各段与详情各模块均可拖动或按键自由排序或隐藏；液态玻璃按 Apple HIG / Liquid Glass 规范打磨（分层、克制用色、无障碍状态、桌面控件尺寸与对比度），可自定义纯色 / 渐变并选择渐变预设或高级色相环取色；参考 anime.js / DawnUI 优化微交互（里程表数位滚动、刷新圆环与完成对勾、开关拉伸、芯片按压回弹、越线提醒、供应商卡片 FLIP、设置可撤销提示、迷你环形仪表、近 7 天拖动读数、隐私遮数值、复制摘要）。支持 macOS / Windows。",
   "sdkVersion": ">=0.3.25",
   "minAppVersion": "1.1.9",
   "permissions": [
